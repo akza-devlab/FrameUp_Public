@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Frame Ambient home controller.
+
+Runs on an always-on device on the same network as the TV. Once a minute it
+reads the schedule from the backend, reads the TV's state, and acts only when
+the two differ. It makes outbound calls only and opens no ports.
+"""
+import argparse
+import json
+import logging
+import os
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import yaml
+
+from tv import AppMissing, FrameTV, MockTV, TVState
+
+VERSION = "1.0"
+log = logging.getLogger("frame.controller")
+
+
+def want_mode(schedule: dict | None, now: datetime) -> tuple[str, str | None]:
+    """The mode the timeline asks for at `now`, and a key naming that segment."""
+    if not schedule:
+        return "ambient", None
+    for seg in schedule.get("timeline", []):
+        if datetime.fromisoformat(seg["start"]) <= now < datetime.fromisoformat(seg["end"]):
+            return seg["mode"], f"{seg['mode']}@{seg['start'][:16]}"
+    return "ambient", None
+
+
+def decide(state: TVState, mode: str, skipped: bool, wake: bool = False, manage_power: bool = False) -> str:
+    """Pure decision: which single action (if any) brings the TV to `mode`.
+
+    Returns one of: none, launch_app, art_on, power_off, wake, skip.
+    `skip` means someone is using the TV, so this window is left alone.
+    """
+    if mode in ("briefing", "alert"):
+        if state.app_visible:
+            return "none"
+        if skipped:
+            return "none"
+        if not state.power:
+            return "wake" if wake else "none"
+        if state.art_mode:
+            return "launch_app"
+        return "skip"  # on, not art, not our app: a streaming app or an HDMI input
+    if mode == "off":
+        if manage_power and state.power and (state.art_mode or state.app_visible):
+            return "power_off"
+        return "art_on" if state.app_visible else "none"
+    return "art_on" if state.app_visible else "none"  # ambient
+
+
+class Controller:
+    def __init__(self, cfg: dict, tv):
+        self.cfg, self.tv = cfg, tv
+        self.cache_file = cfg.get("cache_file", "schedule-cache.json")
+        self.schedule: dict | None = None
+        self.last_contact: datetime | None = None
+        self.skipped_key: str | None = None
+        self.woken_key: str | None = None
+        self.last_state = TVState()
+        self.http = httpx.Client(
+            base_url=cfg["backend_url"].rstrip("/"), timeout=10,
+            headers={"Authorization": f"Bearer {cfg['token']}"},
+        )
+        if os.path.exists(self.cache_file):
+            try:
+                with open(self.cache_file, encoding="utf-8") as f:
+                    saved = json.load(f)
+                self.schedule = saved["schedule"]
+                self.last_contact = datetime.fromisoformat(saved["at"])
+            except Exception:
+                log.warning("ignoring unreadable schedule cache")
+
+    def refresh(self, now: datetime) -> None:
+        try:
+            r = self.http.get("/v1/schedule")
+            r.raise_for_status()
+            self.schedule, self.last_contact = r.json(), now
+            with open(self.cache_file, "w", encoding="utf-8") as f:
+                json.dump({"at": now.isoformat(), "schedule": self.schedule}, f)
+        except Exception as exc:
+            log.warning("backend unreachable, following the last known schedule: %s", exc)
+
+    def tick(self, now: datetime | None = None) -> str:
+        now = now or datetime.now(timezone.utc).astimezone()
+        self.refresh(now)
+        mode, key = want_mode(self.schedule, now)
+
+        # Without fresh data for too long the dashboard would only show old news.
+        limit = (self.schedule or {}).get("art_fallback_minutes", 60)
+        stale = self.last_contact is None or now - self.last_contact > timedelta(minutes=limit)
+        if stale and mode in ("briefing", "alert"):
+            mode = "ambient"
+
+        state = self.last_state = self.tv.state()
+        action = decide(state, mode, skipped=key is not None and key == self.skipped_key,
+                        wake=bool(self.cfg.get("wake_on_lan")) and key != self.woken_key,
+                        manage_power=bool(self.cfg.get("manage_power")))
+        problem = None
+        if action == "skip":
+            self.skipped_key = key
+            log.info("TV is in use, leaving it alone for this window")
+        elif action != "none":
+            if self.cfg.get("dry_run"):
+                log.info("dry run: would %s (want %s, TV %s)", action, mode, state.as_dict())
+            else:
+                try:
+                    getattr(self.tv, action)()
+                    log.info("%s (want %s)", action, mode)
+                    if action == "wake":
+                        self.woken_key = key
+                except AppMissing:
+                    problem = "The dashboard app is missing on the TV. Run scripts/install-tv.sh again."
+                    self.skipped_key = key
+                    log.error(problem)
+                except Exception as exc:
+                    problem = f"{action} failed: {exc}"
+                    log.error(problem)
+        self.heartbeat(state, None if action in ("none", "skip") else action, problem)
+        return action
+
+    def heartbeat(self, state: TVState, action: str | None, problem: str | None) -> None:
+        try:
+            self.http.post("/v1/heartbeat", json={
+                "tv": state.as_dict(), "action": action, "problem": problem, "version": VERSION})
+        except Exception:
+            pass  # the next tick reports again
+
+    def tick_within(self, seconds: float) -> bool:
+        """Run one check, but give up waiting after `seconds`. The TV's websocket can stop
+        answering mid-call and the library then waits for good; a stuck check is reported,
+        and the caller restarts the process rather than hang with it."""
+        done = threading.Event()
+
+        def work():
+            try:
+                self.tick()
+            except Exception:
+                log.exception("tick failed")
+            finally:
+                done.set()
+
+        threading.Thread(target=work, daemon=True).start()
+        if done.wait(seconds):
+            return True
+        problem = f"The TV stopped answering during a check (over {seconds:g} s); the controller restarts."
+        log.error(problem)
+        self.heartbeat(self.last_state, None, problem)
+        return False
+
+    def run(self) -> None:
+        every = int(self.cfg.get("poll_seconds", 60))
+        deadline = int(self.cfg.get("check_deadline_seconds", 120))
+        log.info("controller started, checking every %s s", every)
+        while True:
+            started = time.monotonic()
+            if not self.tick_within(deadline):
+                os._exit(3)  # Docker (restart: unless-stopped) or systemd (Restart=always) starts it again
+            time.sleep(max(5, every - (time.monotonic() - started)))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("-c", "--config", default="config.yaml")
+    ap.add_argument("--once", action="store_true", help="run one check and exit")
+    ap.add_argument("--dry-run", action="store_true", help="log what would happen, change nothing")
+    ap.add_argument("--mock", action="store_true", help="use a simulated TV instead of a real one")
+    ap.add_argument("--state", action="store_true", help="print what the TV reports and exit")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    with open(args.config, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    cfg["token"] = os.environ.get("FRAME_CONTROLLER_TOKEN", cfg.get("token", ""))
+    if args.dry_run:
+        cfg["dry_run"] = True
+    t = cfg.get("tv", {})
+    tv = MockTV() if args.mock else FrameTV(t["host"], t["app_id"], t.get("token_file", "tv-token.txt"), t.get("mac"))
+    if args.state:
+        print(tv.state().as_dict())
+        return
+    controller = Controller(cfg, tv)
+    if args.once:
+        print(controller.tick())
+    else:
+        controller.run()
+
+
+if __name__ == "__main__":
+    main()

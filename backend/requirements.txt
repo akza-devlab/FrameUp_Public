@@ -1,0 +1,9 @@
+# Pinned to the versions that pass the tests and run in production. Upgrade on purpose:
+# change a version, run the tests, then rebuild.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+httpx==0.28.1
+pydantic==2.14.3
+pyyaml==6.0.3
+icalendar==7.3.0
+recurring-ical-events==3.8.2

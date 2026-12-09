@@ -1,0 +1,20 @@
+dashboard/config.js
+*.db
+__pycache__/
+.pytest_cache/
+*.wgt
+.env
+controller/config.yaml
+controller/tv-token.txt
+config.yaml
+.venv/
+
+controller/data/
+
+# Local tools and keys that may sit in this folder: never commit them.
+SamsungCertificate/
+tizen-studio/
+tizen-studio-data/
+.DS_Store
+.deploy
+backups/

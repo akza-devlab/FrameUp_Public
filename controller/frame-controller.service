@@ -1,0 +1,15 @@
+# systemd unit. Adjust the paths, then:
+#   sudo cp frame-controller.service /etc/systemd/system/ && sudo systemctl enable --now frame-controller
+[Unit]
+Description=Frame Ambient controller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/frame-ambient/controller
+ExecStart=/opt/frame-ambient/controller/.venv/bin/python controller.py -c config.yaml
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

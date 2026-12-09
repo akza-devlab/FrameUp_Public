@@ -1,0 +1,138 @@
+/* Designed at 1920 x 1080 CSS pixels; the TV scales it to 4K.
+   Kept to CSS that the Chromium 76 engine in 2021 Frames understands:
+   no flex gap, no clamp(), no inset, no aspect-ratio.
+
+   Two halves. Left, the calendar: today drawn as a labelled clock face,
+   the coming days as date tiles right under it. Right, the household:
+   notes for everyone in the room first, then the weather and what to wear.
+   Sized to be read from across the room. */
+
+:root {
+  --bg: #14120e;
+  --band: #221e18;
+  --card: #1f1b15;
+  --line: #2f2a22;
+  --text: #f0e7d7;
+  --muted: #b2a68f;
+  --faint: #6f6556;
+  --accent: #e88d63;
+  --accent-bg: rgba(232, 141, 99, 0.13);
+  --amber: #e7b04e;
+  --rain: #8fb4d6;
+  --day: #e3ba63;
+  --glow: rgba(255, 232, 196, 0.05);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif", serif;
+  --sans: "SamsungOne", "Helvetica Neue", "Segoe UI", Roboto, Arial, "SamsungColorEmoji", "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+}
+/* Colour themes, picked in the control app to suit the room. "warm" (above)
+   is the default. The last two are light, for bright rooms and pale walls;
+   app.js deepens calendar colours on those so they keep their contrast.
+   Keep the list in step with settings.py and the control app. */
+body.theme-ink      { --bg: #101317; --band: #1a1f25; --card: #181c22; --line: #262d35; --text: #e6eaed; --muted: #9ca7b1; --faint: #5a646e; --accent: #e8976c; --accent-bg: rgba(232, 151, 108, 0.13); --glow: rgba(200, 220, 240, 0.045); }
+body.theme-sage     { --bg: #12150f; --band: #1c2019; --card: #1a1e17; --line: #2b3228; --text: #ebecdd; --muted: #a6ae96; --faint: #626a58; --accent: #e8a06a; --accent-bg: rgba(232, 160, 106, 0.13); --glow: rgba(220, 240, 200, 0.045); }
+body.theme-midnight { --bg: #0d1220; --band: #172036; --card: #141c2e; --line: #222d45; --text: #e8ecf4; --muted: #9aa6bf; --faint: #56617a; --accent: #f0a868; --accent-bg: rgba(240, 168, 104, 0.13); --amber: #e9b75a; --rain: #8fb8e6; --day: #e7c070; --glow: rgba(170, 195, 255, 0.05); }
+body.theme-plum     { --bg: #171117; --band: #241b24; --card: #211820; --line: #342a33; --text: #f1e6ec; --muted: #b8a2b0; --faint: #73606c; --accent: #e99a7a; --accent-bg: rgba(233, 154, 122, 0.14); --amber: #e6b25a; --rain: #a9b8de; --day: #e6bd6e; --glow: rgba(255, 210, 235, 0.045); }
+body.theme-clay     { --bg: #1b1210; --band: #2a1c18; --card: #261915; --line: #3a2822; --text: #f4e5da; --muted: #c0a391; --faint: #7b6255; --accent: #f09a6b; --accent-bg: rgba(240, 154, 107, 0.14); --amber: #e8b45a; --rain: #93b3cc; --day: #e8b965; --glow: rgba(255, 200, 170, 0.05); }
+body.theme-linen    { --bg: #efe8dc; --band: #e1d7c6; --card: #e6dccd; --line: #d3c7b4; --text: #2b241c; --muted: #6c5f4f; --faint: #a19482; --accent: #b4532a; --accent-bg: rgba(180, 83, 42, 0.12); --amber: #946010; --rain: #3f6f9c; --day: #b07d1e; --glow: rgba(255, 255, 255, 0.4); }
+body.theme-stone    { --bg: #e4e5e1; --band: #d3d5d0; --card: #d9dbd6; --line: #c3c6c0; --text: #22262a; --muted: #5b6268; --faint: #92989c; --accent: #b04c2c; --accent-bg: rgba(176, 76, 44, 0.11); --amber: #8f610e; --rain: #3d6890; --day: #a47819; --glow: rgba(255, 255, 255, 0.45); }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); }
+body { color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+body.tv { cursor: none; }   /* only on the TV; a browser keeps its pointer */
+
+#stage {
+  position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+  padding: 84px 104px 76px; display: flex; align-items: stretch;
+  transform-origin: 0 0; background: var(--bg);
+  background-image: radial-gradient(circle at 30% 36%, var(--glow), rgba(0, 0, 0, 0) 30%);
+}
+.panel { transition: opacity 0.6s ease; }
+.panel.fading { opacity: 0; }
+.panel:empty { display: none; }
+
+/* small letter-spaced capitals, used for every section label */
+.label {
+  font-size: 20px; letter-spacing: 0.32em; text-transform: uppercase; color: var(--muted);
+  margin-bottom: 20px; white-space: nowrap;
+}
+
+/* --- left: the calendar ------------------------------------------------- */
+#calcol { flex: 0 0 1060px; display: flex; flex-direction: column; margin: 0 88px 0 -16px; }
+#dial { width: 1060px; height: 621px; }
+#dial svg { width: 100%; height: 100%; overflow: visible; }
+#dial .clock { font-family: var(--serif); font-size: 124px; fill: var(--text); font-feature-settings: "tnum", "lnum"; }
+#dial .day { font-family: var(--sans); font-size: 22px; letter-spacing: 0.34em; fill: var(--muted); text-transform: uppercase; }
+#dial .date { font-family: var(--serif); font-style: italic; font-size: 31px; fill: var(--muted); }
+#dial .allday { font-family: var(--sans); font-size: 20px; letter-spacing: 0.2em; fill: var(--amber); text-transform: uppercase; }
+#dial .hour { font-family: var(--sans); font-size: 24px; fill: var(--muted); }
+#dial .pct { font-family: var(--sans); font-size: 20px; fill: var(--bg); font-weight: bold; }
+#dial .pct.on-band { fill: var(--text); }   /* a pale cell: the band shows through */
+#dial .ev-time { font-family: var(--sans); font-size: 26px; letter-spacing: 0.08em; fill: var(--muted); }
+#dial .ev-time.next { fill: var(--accent); }
+#dial .ev-title { font-family: var(--sans); font-size: 40px; fill: var(--text); }
+#dial .ev-title.past, #dial .ev-time.past { fill: var(--faint); }
+
+#legend { margin-top: 16px; white-space: nowrap; text-align: center; min-height: 22px; }
+#legend span { display: inline-block; font-size: 20px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); margin: 0 16px; }
+#legend i { display: inline-block; width: 22px; height: 8px; border-radius: 2px; margin-right: 11px; vertical-align: 2px; }
+#legend i.rain { width: 34px; height: 12px; vertical-align: 0; background: -webkit-linear-gradient(left, var(--band), var(--rain)); background: linear-gradient(to right, var(--band), var(--rain)); }
+#legend i.day { height: 3px; vertical-align: 4px; background: var(--day); }
+
+/* coming up: one tile per day, continuing the calendar */
+#upcoming { margin: 30px 16px 0 40px; padding-top: 26px; border-top: 1px solid var(--line); }
+.tiles { display: flex; }
+.tile { flex: 1 1 0; min-width: 0; margin-right: 36px; padding-top: 16px; border-top: 4px solid var(--muted); }
+.tile:last-child { margin-right: 0; }
+.tile .wd { font-size: 22px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--muted); }
+.tile .rel { margin-left: 14px; letter-spacing: 0.16em; color: var(--muted); }
+.tile .dn { font-family: var(--serif); font-size: 58px; line-height: 1.05; font-feature-settings: "tnum", "lnum"; }
+.tile .tt { font-size: 25px; line-height: 1.25; margin-top: 4px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+/* --- right: the household ------------------------------------------------ */
+#sidecol { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+
+#messages .label { color: var(--text); }
+.msg { background: var(--card); border-left: 5px solid var(--muted); border-radius: 3px; padding: 22px 28px 24px; margin-bottom: 16px; }
+.msg .meta { font-size: 20px; letter-spacing: 0.24em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg .txt { font-family: var(--serif); font-size: 36px; line-height: 1.28; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.msg.high { background: var(--accent-bg); border-left-color: var(--accent); }
+.msg.high .meta { color: var(--accent); }
+.msg.low .txt { font-size: 31px; color: var(--muted); }
+.msg + .msg .txt { -webkit-line-clamp: 2; }
+
+#todo { margin-top: 18px; }
+.row { font-size: 27px; line-height: 1.3; margin-bottom: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .box { display: inline-block; width: 22px; height: 22px; border: 2px solid var(--muted); border-radius: 5px; margin: 0 18px 0 2px; vertical-align: -2px; }
+.row.overdue { color: var(--amber); }
+.row.overdue .box { border-color: var(--amber); }
+
+#outside { margin-top: auto; padding-top: 28px; border-top: 1px solid var(--line); }
+.wx { display: flex; align-items: center; }
+.wx-icon { width: 76px; height: 76px; margin-right: 22px; color: var(--text); flex: 0 0 auto; }
+.wx-icon svg { width: 100%; height: 100%; }
+.wx-temp { font-family: var(--serif); font-size: 112px; line-height: 0.9; letter-spacing: -0.03em; flex: 0 0 auto; font-feature-settings: "tnum", "lnum"; }
+.wx-temp sup { font-size: 0.42em; vertical-align: 0.9em; margin-left: 2px; color: var(--muted); }
+.wx-side { margin-left: 32px; min-width: 0; }
+.wx-summary { font-family: var(--serif); font-style: italic; font-size: 30px; line-height: 1.22; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.wx-facts { font-size: 24px; letter-spacing: 0.08em; color: var(--muted); margin-top: 18px; white-space: nowrap; }
+.wx-facts b { font-weight: normal; color: var(--text); font-family: var(--serif); font-size: 25px; letter-spacing: 0; margin: 0 18px 0 7px; }
+#wear { margin-top: 22px; display: flex; align-items: flex-start; }
+.wear-icons { flex: 0 0 auto; width: 98px; display: flex; flex-wrap: wrap; margin-right: 22px; }
+.wear-icons svg { width: 30px; height: 30px; margin: 0 8px 8px 0; color: var(--muted); }
+.wear-text { font-size: 26px; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+#sidecol.quiet #outside { margin-top: 0; padding-top: 0; border-top: 0; }
+#sidecol.quiet .wx-temp { font-size: 168px; }
+
+#updated { position: absolute; left: 104px; bottom: 34px; font-size: 18px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); }
+#updated.stale { color: var(--amber); }
+
+/* --- alert mode and notices ----------------------------------------- */
+#alert { display: none; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--bg); padding: 0 260px; flex-direction: column; justify-content: center; }
+#alert.on { display: flex; }
+#alert .label { color: var(--accent); margin-bottom: 48px; }
+#alert .big { font-family: var(--serif); font-size: 96px; line-height: 1.18; }
+#alert .src { font-size: 22px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--muted); margin-top: 56px; }
+#notice { display: none; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--bg); align-items: center; justify-content: center; text-align: center; padding: 0 280px; font-family: var(--serif); font-size: 50px; line-height: 1.3; color: var(--muted); }
+#notice.on { display: flex; }
+#notice small { display: block; font-family: var(--sans); font-size: 26px; letter-spacing: 0.04em; margin-top: 32px; color: var(--faint); }

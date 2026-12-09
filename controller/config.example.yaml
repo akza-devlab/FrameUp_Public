@@ -1,0 +1,16 @@
+# Copy to config.yaml on the always-on device at home (Raspberry Pi, NAS, Home Assistant box).
+backend_url: https://frame.example.org
+token: PASTE-THE-CONTROLLER-TOKEN   # or set FRAME_CONTROLLER_TOKEN instead
+
+tv:
+  host: 192.168.1.50                # give the TV a fixed address in your router
+  mac: "AA:BB:CC:DD:EE:FF"          # only needed for wake_on_lan
+  app_id: FrmAmbnt01.FrameAmbient   # must match dashboard/config.xml
+  token_file: tv-token.txt          # the TV's pairing token is stored here after the first "Allow"
+
+poll_seconds: 60
+cache_file: schedule-cache.json   # the last schedule, followed while the backend is unreachable
+check_deadline_seconds: 120   # a check that takes longer (the TV stopped answering) restarts the controller
+wake_on_lan: false    # wake a fully-off TV at the start of a briefing window
+manage_power: false   # turn the TV fully off during quiet hours (otherwise the Frame's own sleep settings decide)
+dry_run: false        # log decisions without touching the TV

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, user-scalable=no">
+<title>Frame Ambient</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <!-- the calendar: today on the clock face, the coming days beneath it -->
+  <section id="calcol">
+    <div id="dial"></div>
+    <div id="legend"></div>
+    <div id="upcoming" class="panel"></div>
+  </section>
+  <!-- the household: notes for everyone, then the weather -->
+  <section id="sidecol">
+    <div id="messages" class="panel"></div>
+    <div id="todo" class="panel"></div>
+    <div id="outside">
+      <div id="weather" class="panel"></div>
+      <div id="wear" class="panel"></div>
+    </div>
+  </section>
+  <div id="updated"></div>
+  <div id="alert"></div>
+  <div id="notice"></div>
+</div>
+<script src="config.js"></script>
+<script src="icons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

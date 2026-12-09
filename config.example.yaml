@@ -1,0 +1,17 @@
+# First-start defaults for the backend. Copy to config.yaml (or point FRAME_CONFIG at it).
+# After the first start, settings live in the database and are edited in the control app.
+language: en            # en or de
+units: metric           # metric or imperial
+location:
+  name: Vienna
+  latitude: 48.2082
+  longitude: 16.3738
+  timezone: Europe/Vienna
+windows:
+  - {id: morning, name: Morning, days: [0, 1, 2, 3, 4], start: "06:45", end: "08:30", day_offset: 0}
+  - {id: evening, name: Evening, days: [0, 1, 2, 3, 4, 5, 6], start: "18:00", end: "19:00", day_offset: 1}
+quiet_hours: {enabled: true, start: "23:00", end: "06:30"}
+alerts: {enabled: false, start: "07:00", end: "22:00", minutes: 10}
+hide_words: [private, medical]
+calendars: []
+#  - {id: home, name: Home, url: "https://calendar.google.com/calendar/ical/.../basic.ics"}

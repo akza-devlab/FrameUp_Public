@@ -1,0 +1,26 @@
+# The home controller, on any always-on machine on the TV's network (a Mac with Docker
+# Desktop for now, a home server later). From this folder:
+#   cp config.example.yaml config.yaml          # TV address; backend URL
+#   echo FRAME_CONTROLLER_TOKEN=... > .env       # from the backend's .env
+#   docker compose run --rm controller --state   # press Allow on the TV once
+#   docker compose up -d
+# To move it: copy this folder with config.yaml, .env and data/ (the TV's pairing token).
+name: frame-controller
+
+services:
+  controller:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      - ./data:/data
+    environment:
+      TZ: ${TZ:-Europe/Vienna}
+    # On a Linux home server, network_mode: host lets wake_on_lan reach the TV;
+    # it is not needed for anything else.
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

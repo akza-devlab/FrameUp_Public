@@ -1,0 +1,8 @@
+# Only the code is copied into the image; config.yaml, .env and data/ are mounted at run time.
+.env
+config.yaml
+data/
+tests/
+.venv
+__pycache__
+.pytest_cache

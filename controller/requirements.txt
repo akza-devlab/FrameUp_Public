@@ -1,0 +1,4 @@
+# Pinned to the versions that pass the tests and run on the TV. Upgrade on purpose.
+samsungtvws==3.0.7
+httpx==0.28.1
+pyyaml==6.0.3

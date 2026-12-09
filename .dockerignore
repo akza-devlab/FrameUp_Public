@@ -1,0 +1,20 @@
+# Only backend/, dashboard/, control/ and bridges/discord/ are copied into images.
+# Everything else stays out of the build context: secrets, local tools, data.
+.git
+.github
+.env
+**/.env
+*.db
+data/
+controller/
+scripts/
+SamsungCertificate/
+tizen-studio/
+tizen-studio-data/
+dashboard/config.js
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/tests
+*.wgt
+.DS_Store
