@@ -200,6 +200,13 @@ on guest mode; the TV follows within about a minute.
 
 - **Ambient**: real Art Mode, outside briefing windows.
 - **Briefing**: the dashboard, in each window you define. A window chooses its days, its panels, and whether it shows today or tomorrow.
+- **Briefing as art** (optional, setting "Show the briefing as"): instead of the
+  app, the backend draws the briefing to a 3840x2160 picture (`GET /v1/briefing.png`,
+  needs Chromium on the server, or `FRAME_CHROMIUM`; `FRAME_RENDER_URL` if the backend
+  is not at `http://127.0.0.1:8000`). The controller uploads it as art, shows it, and
+  afterwards shows the earlier art again and deletes its pictures. It uploads only when
+  the content changed and not more often than "least time between uploads" (default 30
+  min). **Never run on a real TV**: only tested against a simulated one. Alerts still use the app.
 - **Alert**: one high-priority message shown large. Off by default, limited to the alert hours.
 - **Off**: quiet hours.
 
@@ -277,6 +284,7 @@ variables, and run `python bridges/discord/bot.py`.
 | --- | --- | --- |
 | `GET /v1/feed` | tv | Everything the screen shows |
 | `GET /v1/schedule` | controller | Flat timeline of modes for the next 48 hours |
+| `GET /v1/briefing.png` | controller | The briefing as a picture (ETag; 304 when unchanged) |
 | `POST /v1/heartbeat` | controller | TV state and last action |
 | `POST /v1/messages`, `GET /v1/messages[/{id}]` | agent | Post and read back messages |
 | `POST /v1/messages/{id}/dismiss` | tv, agent | Dismiss one |
@@ -284,9 +292,29 @@ variables, and run `python bridges/discord/bot.py`.
 | `POST /v1/override` | admin (tv: `art`, `hide_today`; agent: guest mode) | Show now (`show` for some minutes, `pin` until back to art), back to art, hide today, guest mode |
 | `GET PUT /v1/settings`, `GET /v1/status`, `GET /v1/preview`, `/v1/tokens` | admin | Control app |
 | `POST /v1/calendars/check` | admin | Whether an ICS link can be read (`fresh: true` skips the five-minute cache) |
+| `POST /v1/art?name=…`, `GET /v1/art`, `PATCH DELETE /v1/art/{id}` | admin | Art images: upload (the request body is the JPEG or PNG itself, up to 12 MB), list, set `in_rotation` or the name, delete |
+| `GET /v1/art/current`, `GET /v1/art/{id}/file` | controller | The picture that should show now (`id` is null if none) and its file |
+| `GET /v1/art/{id}/file` | admin | The control app's thumbnails |
 | `GET /healthz`, `GET /healthz/controller` | none | The backend is up; the controller has checked in within ten minutes (503 if not) |
 
 The admin token may call everything.
+
+## Art rotation
+
+In the control app's **Art** tab you add pictures from your phone (they are shrunk
+to screen size there), tick which are **in rotation**, and set how often and in
+which order (in turn or shuffled) they change. The backend stores them in `art/`
+next to the database (`FRAME_ART_DIR` to move it), at most 100, rewritten
+without camera or location data. Which picture is due depends only on the clock.
+
+The controller does the rest, **only if you set `manage_art: true`** in its
+`config.yaml` (off by default): while the TV is in Art Mode and the schedule wants
+art, it uploads the due picture to the Frame once (it remembers what it sent in
+`art_state_file`, so keep that on the `data/` volume) and selects it. It does nothing
+while another app or input is on, during a briefing, in quiet hours or with
+`--dry-run`. Pictures removed in the control app stay in the Frame's own art
+list; remove them on the TV. **This part has not been run on a real TV yet**;
+try `--once` with a single picture first.
 
 ## Privacy
 
@@ -319,8 +347,7 @@ on disk; the TV's state only as its latest reading. The database lives in
 
 ## Not built yet
 
-Art upload and rotation, the rendered-image variant that stays inside Art Mode,
-push notifications and the mobile app, and an LLM rewrite of the clothing line.
+Push notifications and the mobile app, and an LLM rewrite of the clothing line.
 
 ## Limits to know about
 

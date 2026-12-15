@@ -1,6 +1,7 @@
 """Frame Ambient backend: one small API for the TV, the controller, the
 control app and any agent that wants to put a message on the screen."""
 import asyncio
+import hashlib
 import os
 import secrets
 from contextlib import asynccontextmanager, suppress
@@ -9,21 +10,24 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import art
 from .calendars import CalendarCache
 from .feed import build_feed
 from .guard import Guard
+from .render import BriefingImage, content_key, dashboard_url
 from .schedule import active_messages, build_timeline, next_briefing, parse_iso, run_end, segment_at
 from .settings import Settings, defaults, initial_settings
 from .store import Store
 from .weather import WeatherCache
 
 ROLES = ["admin", "tv", "controller", "agent"]
+MAX_ART = 100
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -34,6 +38,7 @@ class Context:
         self.demo = demo
         self.weather = WeatherCache(demo)
         self.calendars = CalendarCache(demo)
+        self.briefing = BriefingImage()
         if self.store.get("settings") is None:
             self.store.set("settings", initial_settings().model_dump())
         tokens = self.store.get("tokens", {})
@@ -125,10 +130,30 @@ def schedule(_=allow("controller")):
         "now": segment_at(timeline, now),
         "timeline": timeline,
         "art_fallback_minutes": s.art_fallback_minutes,
+        "briefing_display": s.briefing_display,
+        "art_push_minutes": s.art_push_minutes,
         "quiet_hours": s.quiet_hours.model_dump(),
         "alerts_enabled": s.alerts.enabled,
         "overrides": ctx.store.get("overrides", {}),
     }
+
+
+@app.get("/v1/briefing.png")
+async def briefing_png(if_none_match: str | None = Header(default=None), _=allow("controller")):
+    """The current briefing as a 3840x2160 picture (for "briefing as art"). The ETag changes
+    only when what the screen shows changes; the same ETag back gets 304 and no drawing."""
+    now = ctx.now()
+    feed_now = await build_feed(ctx, now)
+    key = content_key(feed_now)
+    if if_none_match and if_none_match.strip('"') == key:
+        return Response(status_code=304, headers={"ETag": f'"{key}"'})
+    base = os.environ.get("FRAME_RENDER_URL", "http://127.0.0.1:8000")
+    url = dashboard_url(base, ctx.store.get("tokens", {})["tv"])
+    try:
+        key, png = await ctx.briefing.get(feed_now, url)
+    except Exception as exc:
+        raise HTTPException(503, f"could not draw the briefing: {exc}")
+    return Response(png, media_type="image/png", headers={"ETag": f'"{key}"', "Cache-Control": "no-store"})
 
 
 # --- messages -----------------------------------------------------------
@@ -264,6 +289,100 @@ class CalendarCheck(BaseModel):
 async def check_calendar(body: CalendarCheck, _=allow()):
     """Reads an ICS link once, so the control app can show whether it works."""
     return await ctx.calendars.check(body.url, ctx.now(), fresh=body.fresh)
+
+
+# --- art ------------------------------------------------------------------
+EXT = {"image/jpeg": "jpg", "image/png": "png"}
+
+
+def _art_dir() -> Path:
+    folder = Path(os.environ.get("FRAME_ART_DIR") or Path(os.environ.get("FRAME_DB", "frame.db")).resolve().parent / "art")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _art_public(doc: dict) -> dict:
+    return {k: doc[k] for k in ("id", "name", "content_type", "bytes", "width", "height", "sha256",
+                                "in_rotation", "created_at")}
+
+
+def _art_file(doc: dict) -> Path:
+    return _art_dir() / f"{doc['id']}.{EXT[doc['content_type']]}"
+
+
+def _rotation_ids() -> list[str]:
+    docs = [d for d in ctx.store.list("art") if d["in_rotation"]]
+    return [d["id"] for d in sorted(docs, key=lambda d: (d["created_at"], d["id"]))]
+
+
+@app.post("/v1/art", status_code=201)
+async def upload_art(request: Request, name: str = Query("", max_length=80), _=allow()):
+    """The body is the image itself (JPEG or PNG). It is checked and rewritten without metadata."""
+    try:
+        content_type, data, width, height = art.clean_image(await request.body())
+    except art.BadImage as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if len(ctx.store.list("art")) >= MAX_ART:
+        raise HTTPException(409, f"at most {MAX_ART} images; remove one first")
+    doc = ctx.store.add("art", {
+        "name": name.strip() or "Untitled", "content_type": content_type, "bytes": len(data),
+        "width": width, "height": height, "sha256": hashlib.sha256(data).hexdigest(), "in_rotation": True,
+    }, "a")
+    try:
+        _art_file(doc).write_bytes(data)
+    except OSError:
+        ctx.store.delete("art", doc["id"])      # no record without its file: the controller would fail on it for good
+        raise
+    return _art_public(doc)
+
+
+@app.get("/v1/art")
+def list_art(_=allow()):
+    return [_art_public(d) for d in reversed(ctx.store.list("art"))]
+
+
+class ArtPatch(BaseModel):
+    in_rotation: bool | None = None
+    name: str | None = Field(None, max_length=80)
+
+
+@app.patch("/v1/art/{art_id}")
+def patch_art(art_id: str, body: ArtPatch, _=allow()):
+    doc = ctx.store.patch("art", art_id, body.model_dump(exclude_none=True))
+    if not doc:
+        raise HTTPException(404, "no such image")
+    return _art_public(doc)
+
+
+@app.delete("/v1/art/{art_id}", status_code=204)
+def delete_art(art_id: str, _=allow()):
+    doc = ctx.store.find("art", art_id)
+    if not doc:
+        raise HTTPException(404, "no such image")
+    ctx.store.delete("art", art_id)
+    _art_file(doc).unlink(missing_ok=True)
+
+
+@app.get("/v1/art/current")
+def current_art(_=allow("controller")):
+    """Which image should be on the Frame now, and when that changes. `id` is null when nothing
+    is in rotation or rotation is switched off."""
+    s = ctx.settings().art
+    chosen, until = (art.pick(_rotation_ids(), ctx.now(), s.interval_minutes, s.order == "shuffle")
+                     if s.enabled else (None, None))
+    if not chosen:
+        return {"id": None}
+    doc = ctx.store.find("art", chosen)
+    return {**_art_public(doc), "until": until.isoformat(timespec="seconds"), "file": f"/v1/art/{chosen}/file"}
+
+
+@app.get("/v1/art/{art_id}/file")
+def art_file(art_id: str, _=allow("controller")):
+    doc = ctx.store.find("art", art_id)
+    path = _art_file(doc) if doc else None
+    if not path or not path.is_file():
+        raise HTTPException(404, "no such image")
+    return FileResponse(path, media_type=doc["content_type"], headers={"Cache-Control": "private, max-age=86400"})
 
 
 # --- reminders ----------------------------------------------------------

@@ -68,6 +68,14 @@ nav svg { display: block; width: 22px; height: 22px; margin: 0 auto 4px; }
 table { border-collapse: collapse; width: 100%; } td { padding: 4px 6px 4px 0; vertical-align: middle; }
 td input[type=number] { width: 84px; }
 [hidden] { display: none !important; }
+.artprev { width: 100%; margin-top: 12px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #000; }
+.artprev img { display: block; width: 100%; height: auto; max-height: 50vh; object-fit: contain; }
+.artgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+figure.art { margin: 0; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+figure.art img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: #000; }
+figure.art figcaption { padding: 8px 10px 4px; overflow-wrap: anywhere; }
+figure.art label.check { margin: 4px 0; }
+figure.art button { width: 100%; }
 .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; }
 .theme { text-align: left; padding: 0; overflow: hidden; display: flex; flex-direction: column; align-items: stretch; width: 100%; }
 .theme[aria-checked=true] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

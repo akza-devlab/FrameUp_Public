@@ -5,6 +5,8 @@
 #   scripts/backup.sh [backup-folder]          # default backups/, keeps 30 copies
 #   scripts/backup.sh restore <file.db.gz>     # checks the file, then replaces frame.db
 #
+# The database only: art pictures (data/art/) are not included; copy that folder
+# separately if you want to keep them.
 # A backup is a consistent copy taken while the app runs. Copies hold the
 # tokens and calendar links: keep the folder private, and include it in an
 # offsite backup. Nightly from cron, for example:

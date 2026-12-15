@@ -10,6 +10,7 @@ const TABS = [
   ["home", "Home", '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>'],
   ["schedule", "Schedule", '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>'],
   ["content", "Content", '<path d="M5 6h14M5 12h14M5 18h9"/>'],
+  ["art", "Art", '<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M4 16l5-5 4 4 3-3 4 4"/><circle cx="15" cy="9.5" r="1.2"/>'],
   ["messages", "Messages", '<path d="M4 5h16v11H9l-5 4z"/>'],
   ["settings", "Settings", '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>'],
 ];
@@ -114,7 +115,7 @@ async function show(name) {
     b.classList.toggle("on", b.dataset.tab === name);
     if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
-  await ({ home, schedule, content, messages, settings: settingsTab })[name]();
+  await ({ home, schedule, content, art, messages, settings: settingsTab })[name]();
   markClean();
   window.scrollTo(0, 0);
 }
@@ -477,6 +478,101 @@ function messages() {
   $("#clear").onclick = run(async () => { if (confirm("Dismiss every message on screen?")) { await api("DELETE", "/messages"); await draw(); } });
 }
 
+// ---------------------------------------------------------------- Art
+const ART_EDGE = 3840;   // the Frame's screen is 3840 x 2160; anything bigger is only weight
+const INTERVALS = [[15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [180, "3 hours"], [360, "6 hours"], [720, "12 hours"], [1440, "1 day"]];
+
+// Auth'd image fetch (an <img src> cannot send the bearer token).
+async function artBlobUrl(id) {
+  const r = await fetch(`/v1/art/${id}/file`, { headers: { Authorization: "Bearer " + token } });
+  if (!r.ok) throw new Error("image " + r.status);
+  return URL.createObjectURL(await r.blob());
+}
+// Draws the chosen photo onto a canvas at screen size and saves it as JPEG. That applies the
+// phone's rotation, shrinks big photos so they upload fast, and leaves no camera or GPS data in.
+async function prepareArt(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch (e) {
+    try { bmp = await createImageBitmap(file); } catch (e2) { throw new Error("That file could not be read as a picture. Try a JPEG or PNG."); }
+  }
+  const k = Math.min(1, ART_EDGE / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+  if (bmp.close) bmp.close();
+  const blob = await new Promise(res => c.toBlob(res, "image/jpeg", 0.92));
+  if (!blob) throw new Error("That picture could not be prepared.");
+  return blob;
+}
+
+async function art() {
+  const a = settings.art || { enabled: true, interval_minutes: 60, order: "in_turn" };
+  const ivs = INTERVALS.some(([m]) => m === a.interval_minutes) ? INTERVALS : [...INTERVALS, [a.interval_minutes, a.interval_minutes + " minutes"]].sort((x, y) => x[0] - y[0]);
+  $("#app").innerHTML = `<h1>Art</h1>
+    <div class="card" data-nosave><h2>Add a picture</h2>
+      <p class="muted small" style="margin-top:0">Pictures are shrunk to screen size on this phone and stored without camera or location data.</p>
+      <label for="a-f">Choose a photo</label><input id="a-f" type="file" accept="image/jpeg,image/png,image/*">
+      <div id="a-prev" hidden>
+        <div class="artprev"><img id="a-img" alt="Preview of the picture to add"></div>
+        <label for="a-n">Name</label><input id="a-n" maxlength="80" autocomplete="off">
+        <div class="row" style="margin-top:12px"><button class="primary" id="a-up">Add to the Frame</button><button class="ghost" id="a-no" type="button">Cancel</button></div>
+      </div></div>
+    <div class="card"><h2>Rotation</h2>
+      <label class="check"><input type="checkbox" id="r-on" ${a.enabled ? "checked" : ""}> Change the picture on the Frame automatically</label>
+      <div class="grid2"><div><label for="r-i">Change every</label><select id="r-i">${ivs.map(([m, t]) => `<option value="${m}" ${m === a.interval_minutes ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+        <div><label for="r-o">Order</label><select id="r-o"><option value="in_turn">In turn</option><option value="shuffle" ${a.order === "shuffle" ? "selected" : ""}>Shuffled</option></select></div></div>
+      <p class="muted small">Only while the Frame shows art and nobody is watching something else.</p>
+      <div class="row" style="margin-top:8px"><button class="primary" id="save">Save rotation</button></div></div>
+    <div class="card"><h2>Your pictures</h2><div id="a-list" class="artgrid" data-nosave></div></div>`;
+  let blob = null, previewUrl = "";
+  const clearPrev = () => { if (previewUrl) URL.revokeObjectURL(previewUrl); previewUrl = ""; blob = null; $("#a-prev").hidden = true; $("#a-f").value = ""; };
+  $("#a-f").onchange = run(async () => {
+    const f = $("#a-f").files[0]; if (!f) return;
+    toast("Preparing…");
+    blob = await prepareArt(f);
+    previewUrl = URL.createObjectURL(blob);
+    $("#a-img").src = previewUrl; $("#a-n").value = f.name.replace(/\.[^.]*$/, "").slice(0, 80);
+    $("#a-prev").hidden = false; $("#toast").className = "";
+  });
+  $("#a-no").onclick = clearPrev;
+  $("#a-up").onclick = run(async () => {
+    if (!blob) return;
+    $("#a-up").disabled = true;
+    try {
+      const r = await fetch("/v1/art?name=" + encodeURIComponent($("#a-n").value.trim()), {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": blob.type }, body: blob });
+      if (r.status === 401 || r.status === 403) { signOut(); throw new Error("Sign in again"); }
+      if (!r.ok) { let d = "HTTP " + r.status; try { d = (await r.json()).detail || d; } catch (e) { /* not JSON */ } throw new Error(d); }
+    } catch (e) { $("#a-up").disabled = false; if (e instanceof TypeError) throw new Error("Could not reach the server, so nothing was added."); throw e; }
+    $("#a-up").disabled = false; clearPrev(); await draw();
+  }, "Added");
+  $("#save").onclick = run(async () => {
+    settings.art = { enabled: $("#r-on").checked, interval_minutes: +$("#r-i").value, order: $("#r-o").value };
+    await saveSettings("Rotation saved");
+  });
+  const urls = [];
+  const draw = async () => {
+    const list = await api("GET", "/art");
+    urls.splice(0).forEach(u => URL.revokeObjectURL(u));
+    $("#a-list").innerHTML = list.map(p => `<figure class="art" data-id="${p.id}"><img alt="${esc(p.name)}" width="160" height="90">
+      <figcaption><span class="small">${esc(p.name)}</span>
+      <label class="check small"><input type="checkbox" data-a="rot" ${p.in_rotation ? "checked" : ""}> In rotation</label>
+      <button class="ghost" data-a="del">Remove</button></figcaption></figure>`).join("")
+      || `<p class="muted" style="margin:0">No pictures yet.</p>`;
+    list.forEach(async p => {
+      try { const u = await artBlobUrl(p.id); urls.push(u); const im = $(`[data-id="${p.id}"] img`); if (im) im.src = u; } catch (e) { /* thumbnail missing */ }
+    });
+  };
+  $("#a-list").onclick = run(async e => {
+    const b = e.target.closest("[data-a]"); if (!b) return;
+    const id = b.closest(".art").dataset.id;
+    if (b.dataset.a === "rot") await api("PATCH", "/art/" + id, { in_rotation: b.checked });
+    else if (b.dataset.a === "del" && confirm("Remove this picture? It cannot be brought back.")) { await api("DELETE", "/art/" + id); await draw(); }
+  });
+  run(draw)();
+}
+
 // ---------------------------------------------------------------- Settings
 // The dashboard's colour themes (dashboard/style.css), shown as swatches.
 const THEMES = [
@@ -496,7 +592,10 @@ async function settingsTab() {
       <div class="grid2"><div><label for="lang">Language on the TV</label><select id="lang"><option value="en">English</option><option value="de" ${s.language === "de" ? "selected" : ""}>Deutsch</option></select></div>
         <div><label for="clk">Clock</label><select id="clk"><option value="24h">24 hour</option><option value="12h" ${s.clock === "12h" ? "selected" : ""}>12 hour</option></select></div>
         <div><label for="stale">Mark data as old after (min)</label><input id="stale" type="number" min="1" style="width:100%" value="${s.stale_minutes}"></div>
-        <div><label for="fall">Return to art without data after (min)</label><input id="fall" type="number" min="1" style="width:100%" value="${s.art_fallback_minutes}"></div></div>
+        <div><label for="fall">Return to art without data after (min)</label><input id="fall" type="number" min="1" style="width:100%" value="${s.art_fallback_minutes}"></div>
+        <div><label for="bd">Show the briefing as</label><select id="bd"><option value="app">The dashboard app</option><option value="art" ${s.briefing_display === "art" ? "selected" : ""}>A picture in Art Mode</option></select></div>
+        <div><label for="push">Least time between picture uploads (min)</label><input id="push" type="number" min="1" max="1440" style="width:100%" value="${s.art_push_minutes}"></div></div>
+      <p class="muted small" style="margin-top:6px">The app is the default. A picture keeps the TV in Art Mode but uploads are slow and rely on Samsung's unofficial art interface (not yet tried on a real TV).</p>
       <label id="thm-l">Colours on the TV</label>
       <div class="themes" id="thm" role="radiogroup" aria-labelledby="thm-l">${THEMES.map(th => `<button type="button" class="theme" role="radio" data-t="${th.id}" aria-checked="${s.theme === th.id}">
         <div class="sw" style="background:${th.bg};color:${th.text}"><span class="ring" style="border-color:${th.band};--hand:${th.accent}"></span><span class="t">07:30</span></div>
@@ -512,7 +611,7 @@ async function settingsTab() {
     $("#thm").querySelectorAll(".theme").forEach(x => x.setAttribute("aria-checked", x === b));
   };
   $("#save").onclick = run(async () => {
-    Object.assign(s, { language: $("#lang").value, clock: $("#clk").value, theme, stale_minutes: +$("#stale").value, art_fallback_minutes: +$("#fall").value });
+    Object.assign(s, { language: $("#lang").value, clock: $("#clk").value, theme, stale_minutes: +$("#stale").value, art_fallback_minutes: +$("#fall").value, briefing_display: $("#bd").value, art_push_minutes: +$("#push").value });
     await saveSettings("Display saved");
   });
   $("#out").onclick = signOut;

@@ -93,6 +93,12 @@ class Clothing(BaseModel):
     uv_index: float = Field(6, ge=0)
 
 
+class ArtRotation(BaseModel):
+    enabled: bool = True          # off: the TV keeps whatever art it shows
+    interval_minutes: int = Field(60, ge=1, le=1440)
+    order: Literal["in_turn", "shuffle"] = "in_turn"
+
+
 class Settings(BaseModel):
     location: Location = Location()
     units: Literal["metric", "imperial"] = "metric"
@@ -109,6 +115,11 @@ class Settings(BaseModel):
     guest_mode: bool = False
     stale_minutes: int = Field(30, ge=1)
     art_fallback_minutes: int = Field(60, ge=1)
+    # "app": switch the TV to the dashboard app during briefings (default).
+    # "art": render the briefing as an image and show it as art, so the TV stays in Art Mode.
+    briefing_display: Literal["app", "art"] = "app"
+    art_push_minutes: int = Field(30, ge=1, le=1440)  # least time between two uploads to the TV
+    art: ArtRotation = ArtRotation()
 
 
 BANDS = {

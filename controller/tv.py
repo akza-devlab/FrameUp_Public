@@ -2,6 +2,7 @@
 samsungtvws library; `MockTV` stands in for it in tests and dry runs."""
 import logging
 import socket
+import threading
 from dataclasses import dataclass
 
 log = logging.getLogger("frame.tv")
@@ -39,6 +40,38 @@ class FrameTV:
         # Port 8002 is the secure channel; the TV shows an "allow" prompt once and the
         # token it hands back is stored in token_file.
         self.tv = SamsungTVWS(host=host, port=8002, token_file=token_file, name=name, timeout=8)
+        self.art_deadline = 10.0
+
+    def _read_art_mode(self) -> bool:
+        """Asks the art channel for Art Mode, giving up after art_deadline seconds.
+
+        The socket timeout alone is not enough: the TV can keep the channel alive with
+        pings and never answer, and the library replies to each ping and goes on waiting.
+        On the deadline the connection is shut, which ends the waiting read."""
+        art = self.tv.art()
+        result: dict = {}
+
+        def work():
+            try:
+                result["value"] = art.get_artmode()
+            except Exception as exc:
+                result["error"] = exc
+
+        reader = threading.Thread(target=work, daemon=True)
+        reader.start()
+        reader.join(self.art_deadline)
+        if reader.is_alive():
+            connection = getattr(art, "connection", None)
+            if connection is not None:
+                try:
+                    connection.shutdown()
+                except Exception:
+                    pass
+            reader.join(2)
+            raise TimeoutError(f"no answer about Art Mode within {self.art_deadline:g} s")
+        if "error" in result:
+            raise result["error"]
+        return str(result["value"]).lower() == "on"
 
     def state(self) -> TVState:
         try:
@@ -51,9 +84,9 @@ class FrameTV:
         if not power:
             return state  # in standby the art channel accepts the connection and never answers
         try:
-            state.art_mode = str(self.tv.art().get_artmode()).lower() == "on"
+            state.art_mode = self._read_art_mode()
         except Exception as exc:
-            log.debug("could not read Art Mode: %s", exc)
+            log.info("could not read Art Mode: %s", exc)
         try:
             app = self.tv.rest_app_status(self.app_id)
             state.app_visible = bool(app.get("visible")) and not state.art_mode
@@ -80,12 +113,35 @@ class FrameTV:
             log.debug("could not close the app first: %s", exc)
         self.tv.art().set_artmode(True)
 
+    def upload_art(self, data: bytes, file_type: str) -> str:
+        """Puts a picture in the Frame's art store; returns the id the TV gives it.
+        file_type is "jpeg" or "png". Not yet run on a real TV."""
+        return self.tv.art().upload(data, matte="none", file_type=file_type)
+
+    def select_art(self, content_id: str) -> None:
+        """Shows an uploaded picture. Only called while the TV is in Art Mode."""
+        self.tv.art().select_image(content_id, show=True)
+
     def power_off(self) -> None:
         self.tv.hold_key("KEY_POWER", 3)  # a long press turns a Frame fully off
 
     def wake(self) -> None:
         if self.mac:
             wake_on_lan(self.mac)
+
+    # Art pictures ("briefing as art"). Never run on a real TV: the art interface is unofficial.
+    def current_art(self) -> str | None:
+        cur = self.tv.art().get_current() or {}
+        return cur.get("content_id")
+
+    def art_upload(self, png: bytes) -> str:
+        return self.tv.art().upload(png, file_type="PNG", matte="none")
+
+    def art_select(self, content_id: str) -> None:
+        self.tv.art().select_image(content_id, show=True)
+
+    def art_delete(self, content_id: str) -> None:
+        self.tv.art().delete(content_id)
 
 
 class MockTV:
@@ -109,6 +165,19 @@ class MockTV:
         self.calls.append("art_on")
         self._s = TVState(True, True, False)
 
+    def upload_art(self, data: bytes, file_type: str) -> str:
+        self.calls.append("upload_art")
+        self.art_store = getattr(self, "art_store", {})
+        content_id = f"MY_F{len(self.art_store) + 1:04d}"
+        self.art_store[content_id] = (file_type, data)
+        return content_id
+
+    def select_art(self, content_id: str) -> None:
+        self.calls.append("select_art")
+        if content_id not in getattr(self, "art_store", {}):
+            raise KeyError(content_id)       # like a TV that no longer has the picture
+        self.selected_art = content_id
+
     def power_off(self) -> None:
         self.calls.append("power_off")
         self._s = TVState(False, None, False)
@@ -116,3 +185,31 @@ class MockTV:
     def wake(self) -> None:
         self.calls.append("wake")
         self._s = TVState(True, True, False)
+
+    # art pictures: a dict of content id -> bytes, plus which one is showing
+    def _art(self):
+        if not hasattr(self, "art"):
+            self.art, self.shown, self.counter = {"MY-F0001": b"rotation"}, "MY-F0001", 1
+        return self.art
+
+    def current_art(self) -> str | None:
+        self._art()
+        return self.shown
+
+    def art_upload(self, png: bytes) -> str:
+        self._art()
+        self.counter += 1
+        cid = f"MY-F{self.counter:04d}"
+        self.art[cid] = png
+        self.calls.append("art_upload")
+        return cid
+
+    def art_select(self, content_id: str) -> None:
+        if content_id not in self._art():
+            raise KeyError(content_id)
+        self.shown = content_id
+        self.calls.append("art_select")
+
+    def art_delete(self, content_id: str) -> None:
+        self._art().pop(content_id, None)
+        self.calls.append("art_delete")

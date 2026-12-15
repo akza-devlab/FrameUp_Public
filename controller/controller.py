@@ -64,6 +64,10 @@ class Controller:
         self.skipped_key: str | None = None
         self.woken_key: str | None = None
         self.last_state = TVState()
+        self.briefing_art_file = self.cache_file + ".briefing-art"
+        self.art = self._load_art()  # briefing-as-art state (separate from the rotation memory below)
+        self.art_file = cfg.get("art_state_file", "art-state.json")
+        self._art: dict | None = None
         self.http = httpx.Client(
             base_url=cfg["backend_url"].rstrip("/"), timeout=10,
             headers={"Authorization": f"Bearer {cfg['token']}"},
@@ -87,6 +91,100 @@ class Controller:
         except Exception as exc:
             log.warning("backend unreachable, following the last known schedule: %s", exc)
 
+    # --- briefing as art ----------------------------------------------------
+    # Never run on a real TV. In this mode the briefing is a picture uploaded to the
+    # TV's art, so the TV stays in Art Mode; the picture it replaced is shown again after.
+    def _load_art(self) -> dict:
+        try:
+            with open(self.briefing_art_file, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {"ids": [], "previous": None, "etag": None, "pushed_at": None, "showing": None}
+
+    def _save_art(self) -> None:
+        with open(self.briefing_art_file, "w", encoding="utf-8") as f:
+            json.dump(self.art, f)
+
+    def fetch_briefing(self, etag: str | None) -> tuple[str, bytes | None]:
+        """The current briefing picture; no bytes when it is still the one with `etag`."""
+        r = self.http.get("/v1/briefing.png", headers={"If-None-Match": f'"{etag}"'} if etag else {}, timeout=120)
+        if r.status_code == 304:
+            return etag, None
+        r.raise_for_status()
+        return r.headers["etag"].strip('"'), r.content
+
+    def _delete_ids(self, keep: str | None = None) -> None:
+        left = []
+        for cid in self.art["ids"]:
+            if cid == keep:
+                left.append(cid)
+                continue
+            try:
+                self.tv.art_delete(cid)
+            except Exception as exc:
+                log.warning("could not delete art %s: %s", cid, exc)
+                left.append(cid)
+        self.art["ids"] = left
+
+    def push_briefing(self, now: datetime) -> str:
+        """Upload and show the briefing picture, only when it changed and not too soon
+        after the last upload. Returns the action taken, or "none"."""
+        a = self.art
+        minutes = int((self.schedule or {}).get("art_push_minutes", 30))
+        if a["showing"] and a["pushed_at"]:
+            if now - datetime.fromisoformat(a["pushed_at"]) < timedelta(minutes=minutes):
+                return "none"
+        etag, png = self.fetch_briefing(a["etag"])
+        if png is None and a["showing"]:
+            return "none"                      # unchanged and already on screen
+        if png is None:                         # unchanged but not showing: the picture is still on the TV
+            if a["ids"]:
+                self.tv.art_select(a["ids"][-1])
+                a["showing"] = a["ids"][-1]
+                self._save_art()
+                return "art_select"
+            etag, png = self.fetch_briefing(None)
+        if self.cfg.get("dry_run"):
+            log.info("dry run: would upload the briefing picture")
+            return "none"
+        if not a["showing"]:
+            a["previous"] = self.tv.current_art()
+        cid = self.tv.art_upload(png)
+        a["ids"].append(cid)
+        self._save_art()                        # remember it before anything else can fail
+        self.tv.art_select(cid)
+        a.update(showing=cid, etag=etag, pushed_at=now.isoformat())
+        self._delete_ids(keep=cid)
+        self._save_art()
+        return "art_push"
+
+    def return_to_rotation(self, state: TVState) -> str:
+        """After the briefing window: show the earlier art again and delete our pictures."""
+        a = self.art
+        if self.cfg.get("dry_run"):
+            log.info("dry run: would return to the rotation art and delete the briefing pictures")
+            return "none"
+        if state.art_mode and a["previous"]:
+            try:
+                self.tv.art_select(a["previous"])
+            except Exception as exc:
+                log.warning("could not show the earlier art again: %s", exc)
+        self._delete_ids()
+        if not a["ids"]:
+            a.update(previous=None, etag=None, pushed_at=None, showing=None)
+        self._save_art()
+        return "art_restore"
+
+    def art_action(self, state: TVState, mode: str, now: datetime) -> str | None:
+        """The briefing-as-art step for this check, or None to let `decide` handle it."""
+        a = self.art
+        display = (self.schedule or {}).get("briefing_display", "app")
+        if display == "art" and mode == "briefing" and state.power and state.art_mode:
+            return self.push_briefing(now)
+        if (a["ids"] or a["showing"]) and state.power and state.art_mode is not None:
+            return self.return_to_rotation(state)
+        return None
+
     def tick(self, now: datetime | None = None) -> str:
         now = now or datetime.now(timezone.utc).astimezone()
         self.refresh(now)
@@ -99,10 +197,18 @@ class Controller:
             mode = "ambient"
 
         state = self.last_state = self.tv.state()
+        problem = None
+        try:
+            art = self.art_action(state, mode, now)
+        except Exception as exc:
+            art, problem = "none", f"briefing as art failed: {exc}"
+            log.error(problem)
+        if art is not None:
+            self.heartbeat(state, None if art == "none" else art, problem)
+            return art
         action = decide(state, mode, skipped=key is not None and key == self.skipped_key,
                         wake=bool(self.cfg.get("wake_on_lan")) and key != self.woken_key,
                         manage_power=bool(self.cfg.get("manage_power")))
-        problem = None
         if action == "skip":
             self.skipped_key = key
             log.info("TV is in use, leaving it alone for this window")
@@ -122,8 +228,64 @@ class Controller:
                 except Exception as exc:
                     problem = f"{action} failed: {exc}"
                     log.error(problem)
+        # Art rotation: only while the TV is in Art Mode (so no other app or input is on),
+        # the schedule wants art, and nothing else was just done to the TV.
+        if (action == "none" and mode == "ambient" and self.cfg.get("manage_art") and not self.cfg.get("dry_run")
+                and state.power and state.art_mode is True and not state.app_visible):
+            problem = self.sync_art()
         self.heartbeat(state, None if action in ("none", "skip") else action, problem)
         return action
+
+    # --- art ---------------------------------------------------------------
+    def _art_memory(self) -> dict:
+        if self._art is None:
+            self._art = {"uploaded": {}, "selected": None}
+            try:
+                with open(self.art_file, encoding="utf-8") as f:
+                    self._art.update(json.load(f))
+            except FileNotFoundError:
+                pass
+            except Exception:
+                log.warning("ignoring unreadable art memory")
+        return self._art
+
+    def _art_save(self) -> None:
+        with open(self.art_file, "w", encoding="utf-8") as f:
+            json.dump(self._art, f)
+
+    def sync_art(self) -> str | None:
+        """Makes the Frame show the picture the backend names for now. Each picture is
+        uploaded to the TV once (remembered by its id and checksum); selecting happens only
+        when the choice changes. Returns a problem text, or None."""
+        mem = self._art_memory()
+        try:
+            r = self.http.get("/v1/art/current")
+            r.raise_for_status()
+            want = r.json()
+            if not want.get("id"):
+                return None
+            key = f"{want['id']}:{want['sha256']}"
+            if mem["selected"] == key and key in mem["uploaded"]:
+                return None
+            if key not in mem["uploaded"]:
+                f = self.http.get(want["file"], timeout=60)
+                f.raise_for_status()
+                mem["uploaded"][key] = self.tv.upload_art(f.content, "png" if want["content_type"] == "image/png" else "jpeg")
+                self._art_save()
+                log.info("uploaded art %s to the TV", want["id"])
+            try:
+                self.tv.select_art(mem["uploaded"][key])
+            except Exception:
+                mem["uploaded"].pop(key, None)    # the TV lost it: send it again next time
+                self._art_save()
+                raise
+            mem["selected"] = key
+            self._art_save()
+            log.info("showing art %s", want["id"])
+        except Exception as exc:
+            log.warning("art rotation failed: %s", exc)
+            return f"art rotation failed: {exc}"
+        return None
 
     def heartbeat(self, state: TVState, action: str | None, problem: str | None) -> None:
         try:

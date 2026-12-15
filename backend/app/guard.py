@@ -5,7 +5,7 @@ install behind any proxy (or none) gets them."""
 MAX_BODY = 256 * 1024   # the largest real request, the settings, is a few kilobytes
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-       "img-src 'self' data:; font-src 'self'; "
+       "img-src 'self' data: blob:; font-src 'self'; "
        "connect-src 'self' https://geocoding-api.open-meteo.com; manifest-src 'self'; "
        "frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 
@@ -16,6 +16,10 @@ HEADERS = [
     (b"x-frame-options", b"SAMEORIGIN"),
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), interest-cohort=()"),
 ]
+
+
+UPLOAD_PATH = "/v1/art"
+MAX_UPLOAD_BODY = 12 * 1024 * 1024 + 1024   # art images only; see art.MAX_UPLOAD
 
 
 class _TooLarge(Exception):
@@ -37,8 +41,11 @@ class Guard:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        limit = self.max_body
+        if scope["method"] == "POST" and scope["path"] == UPLOAD_PATH:
+            limit = max(limit, MAX_UPLOAD_BODY)
         for name, value in scope["headers"]:
-            if name == b"content-length" and (not value.isdigit() or int(value) > self.max_body):
+            if name == b"content-length" and (not value.isdigit() or int(value) > limit):
                 return await _refuse(send)
 
         seen, started = 0, False
@@ -48,7 +55,7 @@ class Guard:
             message = await receive()
             if message["type"] == "http.request":
                 seen += len(message.get("body", b""))
-                if seen > self.max_body:      # a chunked body with no length given
+                if seen > limit:    # a chunked body with no length given
                     raise _TooLarge
             return message
 
