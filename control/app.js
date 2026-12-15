@@ -139,7 +139,8 @@ function home() {
         <button data-act="show" data-min="30">Briefing 30 min</button>
         <button data-act="show" data-min="60">Briefing 60 min</button>
         <button data-act="pin" id="pin">Briefing until I switch back</button>
-        <button data-act="art">Back to art</button>
+        <button data-act="art" data-in="app" aria-pressed="${(settings.art || {}).show_in !== "samsung"}">My art</button>
+        <button data-act="art" data-in="samsung" aria-pressed="${(settings.art || {}).show_in === "samsung"}">Samsung Art Mode</button>
         <button data-act="hide_today" id="hide">Hide today</button>
         <button data-act="guest" id="guest">Guest mode</button>
       </div>
@@ -152,12 +153,17 @@ function home() {
   $(".actions").onclick = run(async e => {
     const b = e.target.closest("button"); if (!b) return;
     let action = b.dataset.act, body;
+    if (b.dataset.in && (settings.art || {}).show_in !== b.dataset.in) {
+      settings.art = { ...settings.art, show_in: b.dataset.in };
+      settings = await api("PUT", "/settings", settings);
+    }
     if (action === "guest") body = { action: statusData && statusData.guest_mode ? "guest_off" : "guest_on" };
     else if (action === "hide_today" && statusData && statusData.overrides.hide_date) body = { action: "unhide" };
     else body = { action, minutes: +b.dataset.min || 30 };
     await api("POST", "/override", body);
     settings = await api("GET", "/settings");
     await refreshStatus(); setPreview(previewWindow, true);
+    document.querySelectorAll(".actions [data-in]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.in === (settings.art.show_in || "app"))));
     toast(statusData && statusData.controller.online ? "Done. The TV follows within a minute."
       : "Saved. The TV changes once the controller at home is running.");
   });
@@ -532,7 +538,10 @@ async function art() {
       <label class="check"><input type="radio" name="r-in" value="app" ${(a.show_in || "app") === "app" ? "checked" : ""}> In the FrameUp app</label>
       <p class="muted small" style="margin:2px 0 10px 28px">The app shows your pictures between briefings and stays on the TV. Reliable; uses more power than Art Mode.</p>
       <label class="check"><input type="radio" name="r-in" value="samsung" ${a.show_in === "samsung" ? "checked" : ""}> In Samsung's Art Mode</label>
-      <p class="muted small" style="margin:2px 0 0 28px">The TV switches to its own Art Mode and your pictures are sent there. Not yet tried on a real TV.</p></div>
+      <p class="muted small" style="margin:2px 0 0 28px">The TV switches to its own Art Mode and your pictures are sent there. Not yet tried on a real TV.</p>
+      <label for="r-mat" style="margin-top:14px">Mat round the picture (in the FrameUp app)</label>
+      <select id="r-mat">${[["white", "White"], ["warm", "Warm white"], ["grey", "Grey"], ["black", "Black"], ["none", "None: the picture fills the screen"]]
+        .map(([v, t]) => `<option value="${v}" ${(a.mat || "white") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
     <div class="card"><h2>Rotation</h2>
       <label class="check"><input type="checkbox" id="r-on" ${a.enabled ? "checked" : ""}> Change the picture on the Frame automatically</label>
       <div class="grid2"><div><label for="r-i">Change every</label><select id="r-i">${ivs.map(([m, t]) => `<option value="${m}" ${m === a.interval_minutes ? "selected" : ""}>${t}</option>`).join("")}</select></div>
@@ -605,6 +614,10 @@ async function art() {
     }
     if (pending.length) throw new Error(`${added} of ${total} added. The ones still shown could not be added.`);
   }, "Added");
+  $("#r-mat").onchange = run(async () => {
+    settings.art = { ...settings.art, mat: $("#r-mat").value };
+    await saveSettings("Mat saved. The TV shows it within a minute.");
+  });
   document.querySelectorAll("input[name=r-in]").forEach(r => r.onchange = run(async () => {
     settings.art = { ...settings.art, show_in: r.value };
     await saveSettings(r.value === "app" ? "Art now shows in the FrameUp app" : "Art now shows in Samsung's Art Mode");

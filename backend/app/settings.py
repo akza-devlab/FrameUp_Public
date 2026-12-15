@@ -98,6 +98,8 @@ class ArtRotation(BaseModel):
     # "app": the FrameUp app shows the pictures between briefings and the TV stays in the app.
     # "samsung": the TV switches to Samsung's Art Mode and the controller sends the pictures there.
     show_in: Literal["app", "samsung"] = "app"
+    # In the app: a mat around the picture, as in a real frame ("none": the picture fills the screen).
+    mat: Literal["white", "warm", "grey", "black", "none"] = "white"
     interval_minutes: int = Field(60, ge=1, le=1440)
     order: Literal["in_turn", "shuffle"] = "in_turn"
 

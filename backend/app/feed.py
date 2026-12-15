@@ -65,7 +65,7 @@ async def build_feed(ctx, now: datetime, window_id: str | None = None, refresh: 
         "weather": None, "wear": None, "today": [], "coming_up": [], "reminders": [], "calendars": [],
         "messages": [], "alert": None, "next_up": None,
         # Where art shows between briefings. With "app" the dashboard shows `art` itself.
-        "art_display": s.art.show_in, "art": None,
+        "art_display": s.art.show_in, "art_mat": s.art.mat, "art": None,
     }
     if s.art.show_in == "app":
         chosen, until = art.current(ctx.store.list("art"), now, s.art)

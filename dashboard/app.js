@@ -471,6 +471,10 @@
   function artWanted(f) {
     return !preview && f && f.art_display === "app" && f.art && !f.alert && (f.mode === "ambient" || f.mode === "off");
   }
+  var MATS = { white: 1, warm: 1, grey: 1, black: 1 };
+  function artClass(f) {
+    return MATS[f.art_mat] ? "on mat mat-" + f.art_mat : "on";
+  }
   function showArt(f) {
     var on = artWanted(f);
     if (on && f.art.id !== artId && f.art.id !== artLoading) {
@@ -485,7 +489,7 @@
             img.className = "shown";
             $(artFront).className = "";
             artFront = back; artId = id; artUrl = url; artLoading = null;
-            $("art").className = artWanted(feed) ? "on" : "";
+            $("art").className = artWanted(feed) ? artClass(feed) : "";
             if (old) { setTimeout(function () { URL.revokeObjectURL(old); }, 1500); }
           };
           img.src = url;
@@ -493,7 +497,7 @@
         .catch(function () { if (artLoading === id) { artLoading = null; } });   // tried again with the next feed
     }
     // Until the first picture has arrived the briefing stays, so the screen is never empty.
-    $("art").className = on && artId ? "on" : "";
+    $("art").className = on && artId ? artClass(f) : "";
   }
 
   function notice(title, hint) {

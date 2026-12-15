@@ -117,7 +117,7 @@ def test_rotation_flag_and_switch(client):
     assert client.get("/v1/art/current", headers=h("controller")).json() == {"id": None}
     client.patch(f"/v1/art/{b['id']}", headers=h("admin"), json={"in_rotation": True})
     s = client.get("/v1/settings", headers=h("admin")).json()
-    assert s["art"] == {"enabled": True, "interval_minutes": 60, "order": "in_turn", "show_in": "app"}
+    assert s["art"] == {"enabled": True, "interval_minutes": 60, "order": "in_turn", "show_in": "app", "mat": "white"}
     s["art"]["enabled"] = False
     client.put("/v1/settings", headers=h("admin"), json=s)
     assert client.get("/v1/art/current", headers=h("controller")).json() == {"id": None}
@@ -128,6 +128,7 @@ def test_rotation_flag_and_switch(client):
 def test_the_feed_names_the_picture_when_the_app_shows_art(client):
     feed = client.get("/v1/feed", headers=h("tv")).json()
     assert feed["art_display"] == "app" and feed["art"] is None          # nothing uploaded yet
+    assert feed["art_mat"] == "white"
     a = upload(client, jpeg()).json()
     feed = client.get("/v1/feed", headers=h("tv")).json()
     assert feed["art"]["id"] == a["id"] and feed["art"]["until"]
@@ -142,6 +143,11 @@ def test_the_feed_names_the_picture_when_the_app_shows_art(client):
     feed = client.get("/v1/feed", headers=h("tv")).json()
     assert feed["art_display"] == "samsung" and feed["art"] is None
     assert client.get("/v1/schedule", headers=h("controller")).json()["art_display"] == "samsung"
+    s["art"]["mat"] = "black"
+    client.put("/v1/settings", headers=h("admin"), json=s)
+    assert client.get("/v1/feed", headers=h("tv")).json()["art_mat"] == "black"
+    s["art"]["mat"] = "gold"                                             # only the offered mats
+    assert client.put("/v1/settings", headers=h("admin"), json=s).status_code == 422
 
 
 def test_thumbnails(client):
