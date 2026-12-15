@@ -510,12 +510,11 @@ async function art() {
   const a = settings.art || { enabled: true, interval_minutes: 60, order: "in_turn" };
   const ivs = INTERVALS.some(([m]) => m === a.interval_minutes) ? INTERVALS : [...INTERVALS, [a.interval_minutes, a.interval_minutes + " minutes"]].sort((x, y) => x[0] - y[0]);
   $("#app").innerHTML = `<h1>Art</h1>
-    <div class="card" data-nosave><h2>Add a picture</h2>
+    <div class="card" data-nosave><h2>Add pictures</h2>
       <p class="muted small" style="margin-top:0">Pictures are shrunk to screen size on this phone and stored without camera or location data.</p>
-      <label for="a-f">Choose a photo</label><input id="a-f" type="file" accept="image/jpeg,image/png,image/*">
+      <label for="a-f">Choose photos (one or several)</label><input id="a-f" type="file" multiple accept="image/jpeg,image/png,image/*">
       <div id="a-prev" hidden>
-        <div class="artprev"><img id="a-img" alt="Preview of the picture to add"></div>
-        <label for="a-n">Name</label><input id="a-n" maxlength="80" autocomplete="off">
+        <div id="a-pend" class="artgrid" style="margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(130px,1fr))"></div>
         <div class="row" style="margin-top:12px"><button class="primary" id="a-up">Add to the Frame</button><button class="ghost" id="a-no" type="button">Cancel</button></div>
       </div></div>
     <div class="card"><h2>Rotation</h2>
@@ -525,27 +524,69 @@ async function art() {
       <p class="muted small">Only while the Frame shows art and nobody is watching something else.</p>
       <div class="row" style="margin-top:8px"><button class="primary" id="save">Save rotation</button></div></div>
     <div class="card"><h2>Your pictures</h2><div id="a-list" class="artgrid" data-nosave></div></div>`;
-  let blob = null, previewUrl = "";
-  const clearPrev = () => { if (previewUrl) URL.revokeObjectURL(previewUrl); previewUrl = ""; blob = null; $("#a-prev").hidden = true; $("#a-f").value = ""; };
+  // The photos chosen but not added yet: each prepared on this phone, with its own name.
+  let pending = [];
+  const drawPending = () => {
+    $("#a-prev").hidden = !pending.length;
+    $("#a-up").textContent = pending.length > 1 ? `Add ${pending.length} pictures to the Frame` : "Add to the Frame";
+    $("#a-pend").innerHTML = pending.map((p, i) => `<figure class="art" data-i="${i}"><img src="${p.url}" alt="Preview of ${esc(p.name)}" width="160" height="90">
+      <figcaption><label for="a-n${i}" class="small">Name</label><input id="a-n${i}" data-f="name" maxlength="80" autocomplete="off" value="${esc(p.name)}">
+      ${p.error ? `<p class="small" role="alert" style="margin:6px 0 0;color:var(--amber)">${esc(p.error)}</p>` : ""}
+      <button class="ghost" data-a="drop" type="button" style="margin-top:6px">Leave out</button></figcaption></figure>`).join("");
+  };
+  const dropPending = i => { URL.revokeObjectURL(pending[i].url); pending.splice(i, 1); };
+  const clearPrev = () => { while (pending.length) dropPending(0); $("#a-f").value = ""; drawPending(); };
   $("#a-f").onchange = run(async () => {
-    const f = $("#a-f").files[0]; if (!f) return;
-    toast("Preparing…");
-    blob = await prepareArt(f);
-    previewUrl = URL.createObjectURL(blob);
-    $("#a-img").src = previewUrl; $("#a-n").value = f.name.replace(/\.[^.]*$/, "").slice(0, 80);
-    $("#a-prev").hidden = false; $("#toast").className = "";
+    const files = [...$("#a-f").files]; $("#a-f").value = "";
+    if (!files.length) return;
+    const unreadable = [];
+    for (let i = 0; i < files.length; i++) {   // one at a time: big photos take a lot of memory
+      toast(files.length > 1 ? `Preparing ${i + 1} of ${files.length}…` : "Preparing…");
+      try {
+        const blob = await prepareArt(files[i]);
+        pending.push({ blob, url: URL.createObjectURL(blob), name: files[i].name.replace(/\.[^.]*$/, "").slice(0, 80), error: "" });
+      } catch (e) { unreadable.push(files[i].name); }
+    }
+    drawPending();
+    if (unreadable.length) throw new Error(`Could not read ${unreadable.join(", ")} as a picture. Try a JPEG or PNG.`);
+    $("#toast").className = "";
   });
+  $("#a-pend").addEventListener("input", e => {
+    const f = e.target.closest("[data-f=name]"); if (f) pending[+f.closest("[data-i]").dataset.i].name = f.value;
+  });
+  $("#a-pend").onclick = e => {
+    const b = e.target.closest("[data-a=drop]"); if (!b) return;
+    dropPending(+b.closest("[data-i]").dataset.i); drawPending();
+  };
   $("#a-no").onclick = clearPrev;
   $("#a-up").onclick = run(async () => {
-    if (!blob) return;
-    $("#a-up").disabled = true;
+    if (!pending.length) return;
+    const total = pending.length;
+    let added = 0;
+    $("#a-up").disabled = true; $("#a-f").disabled = true;
     try {
-      const r = await fetch("/v1/art?name=" + encodeURIComponent($("#a-n").value.trim()), {
-        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": blob.type }, body: blob });
-      if (r.status === 401 || r.status === 403) { signOut(); throw new Error("Sign in again"); }
-      if (!r.ok) { let d = "HTTP " + r.status; try { d = (await r.json()).detail || d; } catch (e) { /* not JSON */ } throw new Error(d); }
-    } catch (e) { $("#a-up").disabled = false; if (e instanceof TypeError) throw new Error("Could not reach the server, so nothing was added."); throw e; }
-    $("#a-up").disabled = false; clearPrev(); await draw();
+      for (const p of [...pending]) {   // one request per picture, in turn
+        toast(total > 1 ? `Adding ${added + 1} of ${total}…` : "Adding…");
+        p.error = "";
+        let r;
+        try {
+          r = await fetch("/v1/art?name=" + encodeURIComponent(p.name.trim()), {
+            method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": p.blob.type }, body: p.blob });
+        } catch (e) {
+          throw new Error(added ? `Could not reach the server. ${added} of ${total} added; the rest are still here.` : "Could not reach the server, so nothing was added.");
+        }
+        if (r.status === 401 || r.status === 403) { signOut(); throw new Error("Sign in again"); }
+        let detail = "HTTP " + r.status;
+        if (!r.ok) { try { detail = (await r.json()).detail || detail; } catch (e) { /* not JSON */ } }
+        if (r.status === 409) throw new Error(`${added} of ${total} added. ${detail}.`);   // the store is full
+        if (!r.ok) { p.error = detail; continue; }
+        dropPending(pending.indexOf(p)); added++;
+      }
+    } finally {
+      $("#a-up").disabled = false; $("#a-f").disabled = false; drawPending();
+      if (added) await draw();
+    }
+    if (pending.length) throw new Error(`${added} of ${total} added. The ones still shown could not be added.`);
   }, "Added");
   $("#save").onclick = run(async () => {
     settings.art = { enabled: $("#r-on").checked, interval_minutes: +$("#r-i").value, order: $("#r-o").value };

@@ -320,6 +320,15 @@ def test_security_headers_come_from_the_app(client):
         assert r.headers["referrer-policy"] == "no-referrer"
 
 
+def test_app_files_are_checked_for_a_newer_version_each_time(client):
+    # A proxy or browser that kept app.js for hours showed the old control app after a deploy.
+    for path in ("/control/", "/control/app.js", "/dashboard/index.html"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert r.headers["cache-control"] == "no-cache", path
+        assert r.headers.get("etag")                     # so the check is cheap: 304 when unchanged
+
+
 def test_calendar_errors_never_show_the_secret_link(client, monkeypatch):
     import asyncio
 

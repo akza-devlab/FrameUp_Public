@@ -18,6 +18,10 @@ HEADERS = [
 ]
 
 
+# The control app and dashboard files: a proxy or browser may keep them, but must ask whether
+# they changed before using them (a cheap 304 when not), so a deploy shows at once.
+APP_FILES = ("/control/", "/dashboard/")
+
 UPLOAD_PATH = "/v1/art"
 MAX_UPLOAD_BODY = 12 * 1024 * 1024 + 1024   # art images only; see art.MAX_UPLOAD
 
@@ -65,6 +69,8 @@ class Guard:
                 started = True
                 present = {name.lower() for name, _ in message.get("headers", [])}
                 extra = [h for h in HEADERS if h[0] not in present]
+                if scope["path"].startswith(APP_FILES) and b"cache-control" not in present:
+                    extra.append((b"cache-control", b"no-cache"))
                 if scope.get("scheme") == "https" and b"strict-transport-security" not in present:
                     extra.append((b"strict-transport-security", b"max-age=31536000"))
                 message = {**message, "headers": list(message.get("headers", [])) + extra}
