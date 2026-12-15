@@ -131,6 +131,17 @@ def _cycle_order(ids: list[str], cycle: int, shuffle: bool, previous_last: str |
     return order
 
 
+def current(docs: list[dict], now: datetime, rotation) -> tuple[str | None, datetime | None]:
+    """The picture to show now and when that changes, from the stored pictures and the rotation
+    settings. With rotation off the first picture in rotation stays (no `until`)."""
+    ids = [d["id"] for d in sorted((d for d in docs if d["in_rotation"]), key=lambda d: (d["created_at"], d["id"]))]
+    if not ids:
+        return None, None
+    if not rotation.enabled:
+        return ids[0], None
+    return pick(ids, now, rotation.interval_minutes, rotation.order == "shuffle")
+
+
 def pick(ids: list[str], now: datetime, interval_minutes: int, shuffle: bool) -> tuple[str | None, datetime | None]:
     """The image for this moment and when it changes. `ids` are the images in rotation, in a
     stable order. The choice depends only on the clock, so a restart or a second look gives the

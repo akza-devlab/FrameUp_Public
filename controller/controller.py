@@ -32,11 +32,14 @@ def want_mode(schedule: dict | None, now: datetime) -> tuple[str, str | None]:
     return "ambient", None
 
 
-def decide(state: TVState, mode: str, skipped: bool, wake: bool = False, manage_power: bool = False) -> str:
+def decide(state: TVState, mode: str, skipped: bool, wake: bool = False, manage_power: bool = False,
+           art_in_app: bool = False) -> str:
     """Pure decision: which single action (if any) brings the TV to `mode`.
 
     Returns one of: none, launch_app, art_on, power_off, wake, skip.
     `skip` means someone is using the TV, so this window is left alone.
+    With `art_in_app` the app itself shows the art between briefings, so "ambient" means
+    the app (brought back from Samsung's Art Mode), not Art Mode.
     """
     if mode in ("briefing", "alert"):
         if state.app_visible:
@@ -52,6 +55,8 @@ def decide(state: TVState, mode: str, skipped: bool, wake: bool = False, manage_
         if manage_power and state.power and (state.art_mode or state.app_visible):
             return "power_off"
         return "art_on" if state.app_visible else "none"
+    if art_in_app:  # ambient, shown by the app; a TV in use or in standby is left alone
+        return "launch_app" if state.power and state.art_mode and not state.app_visible else "none"
     return "art_on" if state.app_visible else "none"  # ambient
 
 
@@ -206,9 +211,12 @@ class Controller:
         if art is not None:
             self.heartbeat(state, None if art == "none" else art, problem)
             return art
+        # Where art shows: "app" (the dashboard shows the pictures) or "samsung" (Samsung's Art
+        # Mode, with the pictures sent there). A backend from before the choice means "samsung".
+        display = (self.schedule or {}).get("art_display", "samsung")
         action = decide(state, mode, skipped=key is not None and key == self.skipped_key,
                         wake=bool(self.cfg.get("wake_on_lan")) and key != self.woken_key,
-                        manage_power=bool(self.cfg.get("manage_power")))
+                        manage_power=bool(self.cfg.get("manage_power")), art_in_app=display == "app")
         if action == "skip":
             self.skipped_key = key
             log.info("TV is in use, leaving it alone for this window")
@@ -228,9 +236,11 @@ class Controller:
                 except Exception as exc:
                     problem = f"{action} failed: {exc}"
                     log.error(problem)
-        # Art rotation: only while the TV is in Art Mode (so no other app or input is on),
-        # the schedule wants art, and nothing else was just done to the TV.
-        if (action == "none" and mode == "ambient" and self.cfg.get("manage_art") and not self.cfg.get("dry_run")
+        # Sending the pictures to Samsung's Art Mode: only when art shows there, while the TV is
+        # in Art Mode (so no other app or input is on), the schedule wants art, and nothing else
+        # was just done to the TV. manage_art: false in config.yaml switches it off on this side.
+        if (action == "none" and mode == "ambient" and display == "samsung" and self.cfg.get("manage_art", True)
+                and not self.cfg.get("dry_run")
                 and state.power and state.art_mode is True and not state.app_visible):
             problem = self.sync_art()
         self.heartbeat(state, None if action in ("none", "skip") else action, problem)

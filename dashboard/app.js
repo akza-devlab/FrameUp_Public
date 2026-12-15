@@ -429,6 +429,7 @@
     document.documentElement.lang = lang;
     document.body.className = "theme-" + f.theme + (window.tizen ? " tv" : "");
     $("notice").className = "";
+    showArt(f);
 
     drawDial();
     setPanel($("legend"), legendHtml(f));
@@ -461,6 +462,38 @@
     var label = $("updated");
     label.textContent = tr("updated") + " " + pad(local.getUTCHours()) + ":" + pad(local.getUTCMinutes());
     label.className = ageMin > (feed.stale_minutes || 30) ? "stale" : "";
+  }
+
+  // --- art between briefings, when this app shows it -------------------------
+  // The picture comes with the TV token, so it is fetched and shown from memory (an <img src>
+  // cannot send the token). Two layers cross-fade when the picture changes.
+  var artId = null, artUrl = null, artFront = "art-a", artLoading = null;
+  function artWanted(f) {
+    return !preview && f && f.art_display === "app" && f.art && !f.alert && (f.mode === "ambient" || f.mode === "off");
+  }
+  function showArt(f) {
+    var on = artWanted(f);
+    if (on && f.art.id !== artId && f.art.id !== artLoading) {
+      var id = artLoading = f.art.id;
+      fetch(backend + "/v1/art/" + encodeURIComponent(id) + "/file", { headers: { "Authorization": "Bearer " + token } })
+        .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.blob(); })
+        .then(function (blob) {
+          if (artLoading !== id) { return; }
+          var back = artFront === "art-a" ? "art-b" : "art-a";
+          var url = URL.createObjectURL(blob), img = $(back), old = artUrl;
+          img.onload = function () {
+            img.className = "shown";
+            $(artFront).className = "";
+            artFront = back; artId = id; artUrl = url; artLoading = null;
+            $("art").className = artWanted(feed) ? "on" : "";
+            if (old) { setTimeout(function () { URL.revokeObjectURL(old); }, 1500); }
+          };
+          img.src = url;
+        })
+        .catch(function () { if (artLoading === id) { artLoading = null; } });   // tried again with the next feed
+    }
+    // Until the first picture has arrived the briefing stays, so the screen is never empty.
+    $("art").className = on && artId ? "on" : "";
   }
 
   function notice(title, hint) {
@@ -523,10 +556,17 @@
     document.addEventListener("keydown", function (e) {
       if (e.keyCode === 10009 || e.keyCode === 27) {          // Back (Esc in a browser)
         e.preventDefault();
-        send("art").then(leave);
+        if (feed && feed.art_display === "app") {
+          if (!artWanted(feed)) { send("art").then(load); }   // the app shows the art itself
+        } else {
+          send("art").then(leave);
+        }
       } else if (e.keyCode === 13 && !okDown) {               // OK
         okDown = Date.now();
-        okTimer = setTimeout(function () { okDown = -1; send("hide_today").then(leave); }, 900);
+        okTimer = setTimeout(function () {
+          okDown = -1;
+          send("hide_today").then(feed && feed.art_display === "app" ? load : leave);
+        }, 900);
       }
     });
     document.addEventListener("keyup", function (e) {

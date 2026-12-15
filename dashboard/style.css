@@ -128,6 +128,11 @@ body.tv { cursor: none; }   /* only on the TV; a browser keeps its pointer */
 #updated.stale { color: var(--amber); }
 
 /* --- alert mode and notices ----------------------------------------- */
+/* Art between briefings: the whole screen, the picture fitted without cropping. */
+#art { display: none; position: fixed; left: 0; top: 0; width: 100%; height: 100%; background: #000; z-index: 5; }
+#art.on { display: block; }
+#art img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity 1.2s ease; }
+#art img.shown { opacity: 1; }
 #alert { display: none; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--bg); padding: 0 260px; flex-direction: column; justify-content: center; }
 #alert.on { display: flex; }
 #alert .label { color: var(--accent); margin-bottom: 48px; }

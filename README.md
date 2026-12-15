@@ -198,7 +198,10 @@ on guest mode; the TV follows within about a minute.
 
 ## How it behaves
 
-- **Ambient**: real Art Mode, outside briefing windows.
+- **Ambient**: art, outside briefing windows. By default the FrameUp app shows your own
+  pictures full screen (Art tab, "Where art shows: In the FrameUp app"), so the TV stays
+  in the app all day. Or Samsung's own Art Mode ("In Samsung's Art Mode"), with your
+  pictures sent there; see Art rotation.
 - **Briefing**: the dashboard, in each window you define. A window chooses its days, its panels, and whether it shows today or tomorrow.
 - **Briefing as art** (optional, setting "Show the briefing as"): instead of the
   app, the backend draws the briefing to a 3840x2160 picture (`GET /v1/briefing.png`,
@@ -294,7 +297,8 @@ variables, and run `python bridges/discord/bot.py`.
 | `POST /v1/calendars/check` | admin | Whether an ICS link can be read (`fresh: true` skips the five-minute cache) |
 | `POST /v1/art?name=…`, `GET /v1/art`, `PATCH DELETE /v1/art/{id}` | admin | Art images: upload (the request body is the JPEG or PNG itself, up to 12 MB), list, set `in_rotation` or the name, delete |
 | `GET /v1/art/current`, `GET /v1/art/{id}/file` | controller | The picture that should show now (`id` is null if none) and its file |
-| `GET /v1/art/{id}/file` | admin | The control app's thumbnails |
+| `GET /v1/art/{id}/file` | tv | The picture the feed names in `art` (when the app shows art) |
+| `PUT GET /v1/art/{id}/thumb` | admin | The control app's small copy of a picture (a JPEG of at most 1024 pixels a side and 200 KB, made on the phone) |
 | `GET /healthz`, `GET /healthz/controller` | none | The backend is up; the controller has checked in within ten minutes (503 if not) |
 
 The admin token may call everything.
@@ -307,14 +311,23 @@ which order (in turn or shuffled) they change. The backend stores them in `art/`
 next to the database (`FRAME_ART_DIR` to move it), at most 100, rewritten
 without camera or location data. Which picture is due depends only on the clock.
 
-The controller does the rest, **only if you set `manage_art: true`** in its
-`config.yaml` (off by default): while the TV is in Art Mode and the schedule wants
-art, it uploads the due picture to the Frame once (it remembers what it sent in
-`art_state_file`, so keep that on the `data/` volume) and selects it. It does nothing
-while another app or input is on, during a briefing, in quiet hours or with
-`--dry-run`. Pictures removed in the control app stay in the Frame's own art
-list; remove them on the TV. **This part has not been run on a real TV yet**;
-try `--once` with a single picture first.
+**Where art shows** is a choice in the same tab:
+
+- **In the FrameUp app** (default): between briefings the dashboard shows the due
+  picture full screen (the feed names it in `art`) and cross-fades to the next. The
+  controller keeps the app open: when the TV sits in Samsung's Art Mode it opens the
+  app; it leaves a TV in use or in standby alone. In quiet hours it switches to
+  Samsung's Art Mode, as before. Back on the remote during a briefing returns to the
+  pictures. The TV stays in normal mode, so it uses more power than Art Mode; if the
+  TV switches itself off after some hours without the remote, turn off that eco setting.
+- **In Samsung's Art Mode**: the controller switches the TV to its own Art Mode and,
+  while it is there and the schedule wants art, uploads the due picture to the Frame
+  once (it remembers what it sent in `art_state_file`, so keep that on the `data/`
+  volume) and selects it. `manage_art: false` in the controller's `config.yaml` stops
+  the uploads. It does nothing while another app or input is on, during a briefing,
+  in quiet hours or with `--dry-run`. Pictures removed in the control app stay in the
+  Frame's own art list; remove them on the TV. **This part has not been run on a real
+  TV yet**; try `--once` with a single picture first.
 
 ## Privacy
 

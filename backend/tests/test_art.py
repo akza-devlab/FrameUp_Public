@@ -103,7 +103,8 @@ def test_controller_reads_current_and_file_only(client):
     assert f.status_code == 200 and f.headers["content-type"] == "image/jpeg" and b"Canon" not in f.content
     for role in ("tv", "agent"):
         assert client.get("/v1/art/current", headers=h(role)).status_code == 403
-        assert client.get(cur["file"], headers=h(role)).status_code == 403
+    assert client.get(cur["file"], headers=h("agent")).status_code == 403
+    assert client.get(cur["file"], headers=h("tv")).status_code == 200    # the dashboard shows it
     assert client.get("/v1/art/nope/file", headers=h("controller")).status_code == 404
 
 
@@ -116,12 +117,49 @@ def test_rotation_flag_and_switch(client):
     assert client.get("/v1/art/current", headers=h("controller")).json() == {"id": None}
     client.patch(f"/v1/art/{b['id']}", headers=h("admin"), json={"in_rotation": True})
     s = client.get("/v1/settings", headers=h("admin")).json()
-    assert s["art"] == {"enabled": True, "interval_minutes": 60, "order": "in_turn"}
+    assert s["art"] == {"enabled": True, "interval_minutes": 60, "order": "in_turn", "show_in": "app"}
     s["art"]["enabled"] = False
     client.put("/v1/settings", headers=h("admin"), json=s)
     assert client.get("/v1/art/current", headers=h("controller")).json() == {"id": None}
     s["art"]["interval_minutes"] = 0
     assert client.put("/v1/settings", headers=h("admin"), json=s).status_code == 422
+
+
+def test_the_feed_names_the_picture_when_the_app_shows_art(client):
+    feed = client.get("/v1/feed", headers=h("tv")).json()
+    assert feed["art_display"] == "app" and feed["art"] is None          # nothing uploaded yet
+    a = upload(client, jpeg()).json()
+    feed = client.get("/v1/feed", headers=h("tv")).json()
+    assert feed["art"]["id"] == a["id"] and feed["art"]["until"]
+    assert client.get(f"/v1/art/{a['id']}/file", headers=h("tv")).status_code == 200
+    s = client.get("/v1/settings", headers=h("admin")).json()
+    s["art"]["enabled"] = False                                          # rotation off: the picture stays
+    client.put("/v1/settings", headers=h("admin"), json=s)
+    feed = client.get("/v1/feed", headers=h("tv")).json()
+    assert feed["art"] == {"id": a["id"], "until": None}
+    s["art"]["show_in"] = "samsung"                                      # Samsung's Art Mode: the app shows none
+    client.put("/v1/settings", headers=h("admin"), json=s)
+    feed = client.get("/v1/feed", headers=h("tv")).json()
+    assert feed["art_display"] == "samsung" and feed["art"] is None
+    assert client.get("/v1/schedule", headers=h("controller")).json()["art_display"] == "samsung"
+
+
+def test_thumbnails(client):
+    a = upload(client, png(200, 120)).json()
+    assert not a["has_thumb"]
+    assert client.get(f"/v1/art/{a['id']}/thumb", headers=h("admin")).status_code == 404
+    assert client.put(f"/v1/art/{a['id']}/thumb", headers=h("admin"), content=png()).status_code == 422   # JPEG only
+    assert client.put(f"/v1/art/{a['id']}/thumb", headers=h("admin"), content=jpeg(2000, 1000)).status_code == 422
+    assert client.put(f"/v1/art/{a['id']}/thumb", headers=h("tv"), content=jpeg()).status_code == 403
+    assert client.put(f"/v1/art/{a['id']}/thumb", headers=h("admin"), content=jpeg() + b"0" * 210_000).status_code == 413
+    assert client.put(f"/v1/art/{a['id']}/thumb", headers=h("admin"), content=jpeg()).status_code == 204
+    t = client.get(f"/v1/art/{a['id']}/thumb", headers=h("admin"))
+    assert t.status_code == 200 and t.headers["content-type"] == "image/jpeg" and b"Canon" not in t.content
+    assert client.get("/v1/art", headers=h("admin")).json()[0]["has_thumb"]
+    assert client.get(f"/v1/art/{a['id']}/thumb", headers=h("tv")).status_code == 403
+    assert client.put("/v1/art/nope/thumb", headers=h("admin"), content=jpeg()).status_code == 404
+    client.delete(f"/v1/art/{a['id']}", headers=h("admin"))
+    assert not list(client.main._art_dir().glob(f"{a['id']}*"))
 
 
 IDS = ["a", "b", "c"]

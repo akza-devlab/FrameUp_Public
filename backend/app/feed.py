@@ -4,6 +4,7 @@ Only what the screen needs is included: no descriptions, attendees or links.
 """
 from datetime import date, datetime, timedelta
 
+from . import art
 from .calendars import legend
 from .schedule import active_messages, build_timeline, parse_iso, segment_at, window_context
 from .settings import Settings
@@ -63,7 +64,13 @@ async def build_feed(ctx, now: datetime, window_id: str | None = None, refresh: 
                 "relative": w["tomorrow"] if win["day_offset"] else w["today"]},
         "weather": None, "wear": None, "today": [], "coming_up": [], "reminders": [], "calendars": [],
         "messages": [], "alert": None, "next_up": None,
+        # Where art shows between briefings. With "app" the dashboard shows `art` itself.
+        "art_display": s.art.show_in, "art": None,
     }
+    if s.art.show_in == "app":
+        chosen, until = art.current(ctx.store.list("art"), now, s.art)
+        if chosen:
+            feed["art"] = {"id": chosen, "until": until.isoformat(timespec="seconds") if until else None}
 
     raw = await ctx.weather.get(s)
     if raw and ("weather" in panels or "wear" in panels):

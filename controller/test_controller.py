@@ -27,6 +27,14 @@ def test_decide():
     assert decide(app, "off", False) == "art_on"
     assert decide(art, "off", False, manage_power=True) == "power_off"
     assert decide(art, "off", False) == "none"
+    # art shown by the app: ambient brings the app back from Art Mode, and leaves the rest alone
+    assert decide(art, "ambient", False, art_in_app=True) == "launch_app"
+    assert decide(app, "ambient", False, art_in_app=True) == "none"
+    assert decide(watching, "ambient", False, art_in_app=True) == "none"
+    assert decide(off, "ambient", False, art_in_app=True) == "none"
+    assert decide(TVState(True, None, False), "ambient", False, art_in_app=True) == "none"   # Art Mode unknown
+    assert decide(app, "off", False, art_in_app=True) == "art_on"          # quiet hours: the TV's own Art Mode
+    assert decide(art, "briefing", False, art_in_app=True) == "launch_app"
 
 
 def make(tmp_path, tv, schedule):
@@ -346,3 +354,53 @@ def test_a_stuck_art_mode_read_gives_up_and_frees_the_connection():
     assert time.monotonic() - started < 2
     assert state.power and state.art_mode is None
     assert art.connection.closed.is_set()  # the stuck read was ended, not left running
+
+
+def test_art_in_the_app_keeps_the_app_open_and_sends_nothing_to_samsung(tmp_path):
+    tv = MockTV()                                  # in Samsung's Art Mode, nobody watching
+    c, seen = make_art(tmp_path, tv, {"now": pic("a")})
+    c.schedule = {**sched("ambient"), "art_display": "app"}
+    assert c.tick(NOW) == "launch_app"
+    assert c.tick(NOW) == "none"                   # the app shows the art now
+    assert tv.calls == ["launch_app"] and seen["downloads"] == 0
+    c.schedule = {**sched("ambient"), "art_display": "samsung"}
+    assert c.tick(NOW) == "art_on"                 # switched to Samsung's Art Mode: the app closes
+    c.tick(NOW)
+    assert tv.calls[-2:] == ["upload_art", "select_art"]    # and the pictures are sent there
+
+
+def test_every_art_mode_switch_has_a_deadline():
+    import threading
+    from tv import FrameTV
+
+    class Stuck:
+        def __init__(self):
+            self.closed = threading.Event()
+            self.connection = self
+
+        def shutdown(self):
+            self.closed.set()
+
+        def set_artmode(self, on):
+            self.closed.wait(30)
+            raise ConnectionError("closed")
+
+    class FakeWS:
+        def art(self):
+            return Stuck()
+
+        def rest_app_run(self, app_id):
+            self.ran = True
+
+        def rest_app_close(self, app_id):
+            pass
+
+    tv = FrameTV.__new__(FrameTV)
+    tv.tv, tv.app_id, tv.mac, tv.art_deadline = FakeWS(), "x", None, 0.3
+    tv.launch_app()                                # leaving Art Mode timed out, the app still starts
+    assert tv.tv.ran
+    try:
+        tv.art_on()
+        raise AssertionError("art_on should report the timeout")
+    except TimeoutError:
+        pass

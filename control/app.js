@@ -482,28 +482,39 @@ function messages() {
 const ART_EDGE = 3840;   // the Frame's screen is 3840 x 2160; anything bigger is only weight
 const INTERVALS = [[15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [180, "3 hours"], [360, "6 hours"], [720, "12 hours"], [1440, "1 day"]];
 
+const THUMB_EDGE = 480;  // the list's small copies: a few tens of KB instead of the full picture
+
 // Auth'd image fetch (an <img src> cannot send the bearer token).
-async function artBlobUrl(id) {
-  const r = await fetch(`/v1/art/${id}/file`, { headers: { Authorization: "Bearer " + token } });
+async function artBlob(id, kind = "file") {
+  const r = await fetch(`/v1/art/${id}/${kind}`, { headers: { Authorization: "Bearer " + token } });
   if (!r.ok) throw new Error("image " + r.status);
-  return URL.createObjectURL(await r.blob());
+  return r.blob();
 }
-// Draws the chosen photo onto a canvas at screen size and saves it as JPEG. That applies the
-// phone's rotation, shrinks big photos so they upload fast, and leaves no camera or GPS data in.
-async function prepareArt(file) {
+// Draws a picture onto a canvas at most `edge` pixels a side and saves it as JPEG. That applies
+// the phone's rotation, shrinks big photos so they upload fast, and leaves no camera or GPS data in.
+async function shrink(file, edge, quality) {
   let bmp;
   try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
   catch (e) {
     try { bmp = await createImageBitmap(file); } catch (e2) { throw new Error("That file could not be read as a picture. Try a JPEG or PNG."); }
   }
-  const k = Math.min(1, ART_EDGE / Math.max(bmp.width, bmp.height));
+  const k = Math.min(1, edge / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
   c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
   const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
   if (bmp.close) bmp.close();
-  const blob = await new Promise(res => c.toBlob(res, "image/jpeg", 0.92));
+  const blob = await new Promise(res => c.toBlob(res, "image/jpeg", quality));
   if (!blob) throw new Error("That picture could not be prepared.");
   return blob;
+}
+const prepareArt = file => shrink(file, ART_EDGE, 0.92);
+// Stores the small copy of a picture; a failure only means the list shows the full picture.
+async function saveThumb(id, picture) {
+  try {
+    const thumb = await shrink(picture, THUMB_EDGE, 0.8);
+    await fetch(`/v1/art/${id}/thumb`, { method: "PUT", headers: { Authorization: "Bearer " + token, "Content-Type": "image/jpeg" }, body: thumb });
+    return thumb;
+  } catch (e) { return null; }
 }
 
 async function art() {
@@ -517,6 +528,11 @@ async function art() {
         <div id="a-pend" class="artgrid" style="margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(130px,1fr))"></div>
         <div class="row" style="margin-top:12px"><button class="primary" id="a-up">Add to the Frame</button><button class="ghost" id="a-no" type="button">Cancel</button></div>
       </div></div>
+    <div class="card" data-nosave><h2>Where art shows</h2>
+      <label class="check"><input type="radio" name="r-in" value="app" ${(a.show_in || "app") === "app" ? "checked" : ""}> In the FrameUp app</label>
+      <p class="muted small" style="margin:2px 0 10px 28px">The app shows your pictures between briefings and stays on the TV. Reliable; uses more power than Art Mode.</p>
+      <label class="check"><input type="radio" name="r-in" value="samsung" ${a.show_in === "samsung" ? "checked" : ""}> In Samsung's Art Mode</label>
+      <p class="muted small" style="margin:2px 0 0 28px">The TV switches to its own Art Mode and your pictures are sent there. Not yet tried on a real TV.</p></div>
     <div class="card"><h2>Rotation</h2>
       <label class="check"><input type="checkbox" id="r-on" ${a.enabled ? "checked" : ""}> Change the picture on the Frame automatically</label>
       <div class="grid2"><div><label for="r-i">Change every</label><select id="r-i">${ivs.map(([m, t]) => `<option value="${m}" ${m === a.interval_minutes ? "selected" : ""}>${t}</option>`).join("")}</select></div>
@@ -580,6 +596,7 @@ async function art() {
         if (!r.ok) { try { detail = (await r.json()).detail || detail; } catch (e) { /* not JSON */ } }
         if (r.status === 409) throw new Error(`${added} of ${total} added. ${detail}.`);   // the store is full
         if (!r.ok) { p.error = detail; continue; }
+        await saveThumb((await r.json()).id, p.blob);
         dropPending(pending.indexOf(p)); added++;
       }
     } finally {
@@ -588,8 +605,12 @@ async function art() {
     }
     if (pending.length) throw new Error(`${added} of ${total} added. The ones still shown could not be added.`);
   }, "Added");
+  document.querySelectorAll("input[name=r-in]").forEach(r => r.onchange = run(async () => {
+    settings.art = { ...settings.art, show_in: r.value };
+    await saveSettings(r.value === "app" ? "Art now shows in the FrameUp app" : "Art now shows in Samsung's Art Mode");
+  }));
   $("#save").onclick = run(async () => {
-    settings.art = { enabled: $("#r-on").checked, interval_minutes: +$("#r-i").value, order: $("#r-o").value };
+    settings.art = { ...settings.art, enabled: $("#r-on").checked, interval_minutes: +$("#r-i").value, order: $("#r-o").value };
     await saveSettings("Rotation saved");
   });
   const urls = [];
@@ -601,9 +622,15 @@ async function art() {
       <label class="check small"><input type="checkbox" data-a="rot" ${p.in_rotation ? "checked" : ""}> In rotation</label>
       <button class="ghost" data-a="del">Remove</button></figcaption></figure>`).join("")
       || `<p class="muted" style="margin:0">No pictures yet.</p>`;
-    list.forEach(async p => {
-      try { const u = await artBlobUrl(p.id); urls.push(u); const im = $(`[data-id="${p.id}"] img`); if (im) im.src = u; } catch (e) { /* thumbnail missing */ }
-    });
+    // Small copies; a picture added before they existed gets one made here, once.
+    for (const p of list) {
+      try {
+        let blob = p.has_thumb ? await artBlob(p.id, "thumb").catch(() => null) : null;
+        if (!blob) { const full = await artBlob(p.id); blob = (await saveThumb(p.id, full)) || full; }
+        const u = URL.createObjectURL(blob); urls.push(u);
+        const im = $(`[data-id="${p.id}"] img`); if (im) im.src = u;
+      } catch (e) { /* the picture stays blank; the next visit tries again */ }
+    }
   };
   $("#a-list").onclick = run(async e => {
     const b = e.target.closest("[data-a]"); if (!b) return;

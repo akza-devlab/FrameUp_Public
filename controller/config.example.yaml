@@ -13,6 +13,6 @@ cache_file: schedule-cache.json   # the last schedule, followed while the backen
 check_deadline_seconds: 120   # a check that takes longer (the TV stopped answering) restarts the controller
 wake_on_lan: false    # wake a fully-off TV at the start of a briefing window
 manage_power: false   # turn the TV fully off during quiet hours (otherwise the Frame's own sleep settings decide)
-manage_art: false     # rotate the pictures chosen in the control app (Art tab); new, not yet run on a real TV
+manage_art: true      # when the control app shows art in "Samsung Art Mode": send the pictures there (not yet run on a real TV); false stops it
 art_state_file: art-state.json   # what has been uploaded to the TV, so nothing is sent twice
 dry_run: false       # log decisions without touching the TV

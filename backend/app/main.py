@@ -131,6 +131,7 @@ def schedule(_=allow("controller")):
         "timeline": timeline,
         "art_fallback_minutes": s.art_fallback_minutes,
         "briefing_display": s.briefing_display,
+        "art_display": s.art.show_in,
         "art_push_minutes": s.art_push_minutes,
         "quiet_hours": s.quiet_hours.model_dump(),
         "alerts_enabled": s.alerts.enabled,
@@ -302,17 +303,12 @@ def _art_dir() -> Path:
 
 
 def _art_public(doc: dict) -> dict:
-    return {k: doc[k] for k in ("id", "name", "content_type", "bytes", "width", "height", "sha256",
-                                "in_rotation", "created_at")}
+    return {**{k: doc[k] for k in ("id", "name", "content_type", "bytes", "width", "height", "sha256",
+                                   "in_rotation", "created_at")}, "has_thumb": bool(doc.get("thumb"))}
 
 
 def _art_file(doc: dict) -> Path:
     return _art_dir() / f"{doc['id']}.{EXT[doc['content_type']]}"
-
-
-def _rotation_ids() -> list[str]:
-    docs = [d for d in ctx.store.list("art") if d["in_rotation"]]
-    return [d["id"] for d in sorted(docs, key=lambda d: (d["created_at"], d["id"]))]
 
 
 @app.post("/v1/art", status_code=201)
@@ -361,6 +357,43 @@ def delete_art(art_id: str, _=allow()):
         raise HTTPException(404, "no such image")
     ctx.store.delete("art", art_id)
     _art_file(doc).unlink(missing_ok=True)
+    _thumb_file(doc).unlink(missing_ok=True)
+
+
+# Small copies for the control app's list, made on the phone when a picture is added (the
+# backend has no image library to make them). Without one the control app shows the full picture.
+MAX_THUMB = 200 * 1024
+
+
+def _thumb_file(doc: dict) -> Path:
+    return _art_dir() / f"{doc['id']}.thumb.jpg"
+
+
+@app.put("/v1/art/{art_id}/thumb", status_code=204)
+async def put_thumb(art_id: str, request: Request, _=allow()):
+    doc = ctx.store.find("art", art_id)
+    if not doc:
+        raise HTTPException(404, "no such image")
+    body = await request.body()
+    if len(body) > MAX_THUMB:
+        raise HTTPException(413, "a thumbnail is at most 200 KB")
+    try:
+        content_type, data, width, height = art.clean_image(body)
+    except art.BadImage as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if content_type != "image/jpeg" or max(width, height) > 1024:
+        raise HTTPException(422, "a thumbnail is a JPEG of at most 1024 pixels a side")
+    _thumb_file(doc).write_bytes(data)
+    ctx.store.patch("art", art_id, {"thumb": True})
+
+
+@app.get("/v1/art/{art_id}/thumb")
+def get_thumb(art_id: str, _=allow()):
+    doc = ctx.store.find("art", art_id)
+    path = _thumb_file(doc) if doc and doc.get("thumb") else None
+    if not path or not path.is_file():
+        raise HTTPException(404, "no thumbnail")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.get("/v1/art/current")
@@ -368,8 +401,7 @@ def current_art(_=allow("controller")):
     """Which image should be on the Frame now, and when that changes. `id` is null when nothing
     is in rotation or rotation is switched off."""
     s = ctx.settings().art
-    chosen, until = (art.pick(_rotation_ids(), ctx.now(), s.interval_minutes, s.order == "shuffle")
-                     if s.enabled else (None, None))
+    chosen, until = art.current(ctx.store.list("art"), ctx.now(), s) if s.enabled else (None, None)
     if not chosen:
         return {"id": None}
     doc = ctx.store.find("art", chosen)
@@ -377,7 +409,7 @@ def current_art(_=allow("controller")):
 
 
 @app.get("/v1/art/{art_id}/file")
-def art_file(art_id: str, _=allow("controller")):
+def art_file(art_id: str, _=allow("controller", "tv")):   # tv: the dashboard shows the pictures itself
     doc = ctx.store.find("art", art_id)
     path = _art_file(doc) if doc else None
     if not path or not path.is_file():

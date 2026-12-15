@@ -42,18 +42,18 @@ class FrameTV:
         self.tv = SamsungTVWS(host=host, port=8002, token_file=token_file, name=name, timeout=8)
         self.art_deadline = 10.0
 
-    def _read_art_mode(self) -> bool:
-        """Asks the art channel for Art Mode, giving up after art_deadline seconds.
+    def _art_call(self, what: str, call):
+        """Runs `call(art_channel)` on a fresh art channel, giving up after art_deadline seconds.
 
         The socket timeout alone is not enough: the TV can keep the channel alive with
         pings and never answer, and the library replies to each ping and goes on waiting.
-        On the deadline the connection is shut, which ends the waiting read."""
+        On the deadline the connection is shut, which ends the waiting call."""
         art = self.tv.art()
         result: dict = {}
 
         def work():
             try:
-                result["value"] = art.get_artmode()
+                result["value"] = call(art)
             except Exception as exc:
                 result["error"] = exc
 
@@ -68,10 +68,13 @@ class FrameTV:
                 except Exception:
                     pass
             reader.join(2)
-            raise TimeoutError(f"no answer about Art Mode within {self.art_deadline:g} s")
+            raise TimeoutError(f"no answer to {what} within {self.art_deadline:g} s")
         if "error" in result:
             raise result["error"]
-        return str(result["value"]).lower() == "on"
+        return result.get("value")
+
+    def _read_art_mode(self) -> bool:
+        return str(self._art_call("the Art Mode question", lambda a: a.get_artmode())).lower() == "on"
 
     def state(self) -> TVState:
         try:
@@ -96,7 +99,7 @@ class FrameTV:
 
     def launch_app(self) -> None:
         try:
-            self.tv.art().set_artmode(False)
+            self._art_call("leaving Art Mode", lambda a: a.set_artmode(False))
         except Exception as exc:
             log.warning("could not leave Art Mode: %s", exc)
         try:
@@ -111,7 +114,7 @@ class FrameTV:
             self.tv.rest_app_close(self.app_id)
         except Exception as exc:
             log.debug("could not close the app first: %s", exc)
-        self.tv.art().set_artmode(True)
+        self._art_call("switching to Art Mode", lambda a: a.set_artmode(True))
 
     def upload_art(self, data: bytes, file_type: str) -> str:
         """Puts a picture in the Frame's art store; returns the id the TV gives it.
@@ -120,7 +123,7 @@ class FrameTV:
 
     def select_art(self, content_id: str) -> None:
         """Shows an uploaded picture. Only called while the TV is in Art Mode."""
-        self.tv.art().select_image(content_id, show=True)
+        self._art_call("selecting a picture", lambda a: a.select_image(content_id, show=True))
 
     def power_off(self) -> None:
         self.tv.hold_key("KEY_POWER", 3)  # a long press turns a Frame fully off
@@ -131,17 +134,17 @@ class FrameTV:
 
     # Art pictures ("briefing as art"). Never run on a real TV: the art interface is unofficial.
     def current_art(self) -> str | None:
-        cur = self.tv.art().get_current() or {}
+        cur = self._art_call("which picture shows", lambda a: a.get_current()) or {}
         return cur.get("content_id")
 
     def art_upload(self, png: bytes) -> str:
         return self.tv.art().upload(png, file_type="PNG", matte="none")
 
     def art_select(self, content_id: str) -> None:
-        self.tv.art().select_image(content_id, show=True)
+        self._art_call("selecting a picture", lambda a: a.select_image(content_id, show=True))
 
     def art_delete(self, content_id: str) -> None:
-        self.tv.art().delete(content_id)
+        self._art_call("deleting a picture", lambda a: a.delete(content_id))
 
 
 class MockTV:
