@@ -375,3 +375,30 @@ def test_an_outside_monitor_can_tell_when_the_controller_went_quiet(client):
     hb["at"] = "2020-01-01T00:00:00+00:00"
     main.ctx.store.set("heartbeat", hb)
     assert client.get("/healthz/controller").status_code == 503
+
+
+def test_my_art_in_quiet_hours_shows_for_an_hour_then_quiet_resumes(client):
+    now = datetime.now(TZ)
+    s = client.get("/v1/settings", headers=h("admin")).json()
+    s["windows"] = []
+    s["quiet_hours"] = {"enabled": True, "start": (now - timedelta(hours=1)).strftime("%H:%M"),
+                        "end": (now + timedelta(hours=3)).strftime("%H:%M")}
+    assert client.put("/v1/settings", headers=h("admin"), json=s).status_code == 200
+    assert client.get("/v1/schedule", headers=h("controller")).json()["now"]["mode"] == "off"
+
+    r = client.post("/v1/override", headers=h("admin"), json={"action": "art"}).json()
+    until = datetime.fromisoformat(r["overrides"]["art_shown_until"])
+    assert timedelta(minutes=59) < until - now <= timedelta(minutes=61)
+    assert r["now"]["mode"] == "ambient"
+    timeline = client.get("/v1/schedule", headers=h("controller")).json()["timeline"]
+    after = [seg for seg in timeline if datetime.fromisoformat(seg["start"]) >= until]
+    assert after and after[0]["mode"] == "off"                     # quiet hours resume
+    assert client.get("/v1/feed", headers=h("tv")).json()["mode"] == "ambient"
+
+    # the TV's Back key cannot light the screen up at night; Samsung's Art Mode keeps it quiet
+    r = client.post("/v1/override", headers=h("tv"), json={"action": "art"}).json()
+    assert "art_shown_until" not in r["overrides"] and r["now"]["mode"] == "off"
+    s["art"]["show_in"] = "samsung"
+    client.put("/v1/settings", headers=h("admin"), json=s)
+    r = client.post("/v1/override", headers=h("admin"), json={"action": "art"}).json()
+    assert "art_shown_until" not in r["overrides"] and r["now"]["mode"] == "off"

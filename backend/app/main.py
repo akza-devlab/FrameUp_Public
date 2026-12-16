@@ -221,6 +221,9 @@ def clear_messages(_=allow()):
 
 
 # --- overrides ----------------------------------------------------------
+ART_IN_QUIET = timedelta(hours=1)
+
+
 class OverrideIn(BaseModel):
     # pin: show the briefing until someone goes back to art (or hides today)
     action: Literal["show", "pin", "art", "hide_today", "unhide", "guest_on", "guest_off", "clear"]
@@ -242,9 +245,15 @@ def override(body: OverrideIn, role: str = allow("tv", "agent")):
     elif body.action == "art":
         o.pop("show_until", None)
         o.pop("pinned", None)
+        o.pop("art_shown_until", None)
         seg = segment_at(ctx.timeline(now), now)
         if seg and seg["mode"] == "briefing":
             o["art_until"] = seg["end"]
+        # In quiet hours the TV goes to Samsung's Art Mode. Asking for your own art then shows
+        # it for ART_IN_QUIET (at most until the quiet hours end), not all night.
+        after = segment_at(build_timeline(ctx.settings(), o, ctx.store.list("messages"), now), now)
+        if role == "admin" and after and after["mode"] == "off" and ctx.settings().art.show_in == "app":
+            o["art_shown_until"] = min(now + ART_IN_QUIET, parse_iso(after["end"])).isoformat(timespec="seconds")
     elif body.action == "hide_today":
         o.pop("show_until", None)
         o.pop("pinned", None)

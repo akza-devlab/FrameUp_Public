@@ -8,7 +8,8 @@ from datetime import date, datetime, time, timedelta
 
 from .settings import PANELS, Settings
 
-RANK = {"ambient": 0, "off": 1, "briefing": 2, "alert": 3, "manual": 4}
+# "art": the owner asked for their art during quiet hours; it beats "off" but not a briefing.
+RANK = {"ambient": 0, "off": 1, "art": 1.5, "briefing": 2, "alert": 3, "manual": 4}
 
 
 def parse_iso(value: str | None) -> datetime | None:
@@ -63,6 +64,7 @@ def build_timeline(settings: Settings, overrides: dict, messages: list[dict],
     hide_date = overrides.get("hide_date")
     art_until = parse_iso(overrides.get("art_until"))
     show_until = parse_iso(overrides.get("show_until"))
+    art_shown_until = parse_iso(overrides.get("art_shown_until"))
     cands: list[tuple[datetime, datetime, str, str | None]] = []
 
     for w, s, e in window_spans(settings, t0, t1):
@@ -93,6 +95,8 @@ def build_timeline(settings: Settings, overrides: dict, messages: list[dict],
             e = min(s + timedelta(minutes=settings.alerts.minutes), parse_iso(m["expires_at"]).astimezone(tz), hi)
             cands.append((s, e, "alert", m["id"]))
 
+    if art_shown_until and art_shown_until > t0:
+        cands.append((t0, art_shown_until.astimezone(tz), "art", None))
     if show_until and show_until > t0:
         cands.append((t0, show_until.astimezone(tz), "manual", "manual"))
     if overrides.get("pinned"):  # until further notice: the whole timeline
@@ -109,7 +113,7 @@ def build_timeline(settings: Settings, overrides: dict, messages: list[dict],
         for s, e, m, r in cands:
             if s <= a and e >= b and RANK[m] > RANK[mode]:
                 mode, ref = m, r
-        shown = "briefing" if mode == "manual" else mode
+        shown = {"manual": "briefing", "art": "ambient"}.get(mode, mode)
         if timeline and timeline[-1]["mode"] == shown and timeline[-1]["ref"] == ref:
             timeline[-1]["end"] = b.isoformat()
         else:

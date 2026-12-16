@@ -160,11 +160,14 @@ function home() {
     if (action === "guest") body = { action: statusData && statusData.guest_mode ? "guest_off" : "guest_on" };
     else if (action === "hide_today" && statusData && statusData.overrides.hide_date) body = { action: "unhide" };
     else body = { action, minutes: +b.dataset.min || 30 };
-    await api("POST", "/override", body);
+    const res = await api("POST", "/override", body);
     settings = await api("GET", "/settings");
     await refreshStatus(); setPreview(previewWindow, true);
+    const quietArt = res.overrides && res.overrides.art_shown_until;
     document.querySelectorAll(".actions [data-in]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.in === (settings.art.show_in || "app"))));
-    toast(statusData && statusData.controller.online ? "Done. The TV follows within a minute."
+    if (quietArt) toast(`Quiet hours: your art shows until ${new Date(quietArt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}, then the TV goes back to Samsung's Art Mode.`);
+    else if (action === "art" && res.now && res.now.mode === "off") toast("Quiet hours: the TV stays in Samsung's Art Mode until they end.");
+    else toast(statusData && statusData.controller.online ? "Done. The TV follows within a minute."
       : "Saved. The TV changes once the controller at home is running.");
   });
   const wins = [["", "Now"], ...settings.windows.map(w => [w.id, w.name])];
