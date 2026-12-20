@@ -478,13 +478,15 @@
   // Sizes a picture to the screen: on a mat, the mat is MAT_EDGE of the screen's height on the
   // tighter side, so a wide and a tall picture both get an even border and small pictures grow.
   // On a mat the window cut into it has a standard size, like a real frame's: one for landscape,
-  // one for square and one for portrait pictures, all MAT_HEIGHT of the screen tall. The picture
+  // one for square and one for portrait pictures, all MAT_HEIGHT of the screen tall. The landscape
+  // window has the screen's own 16:9 shape, so the mat is the same 5% on every side and pictures
+  // made for the Frame (3840 x 2160) are not trimmed at all. The picture
   // fills its window (trimmed at the edges where its shape differs), so the frame does not change
   // size from one picture to the next. Without a mat the whole picture fills the screen.
   var MAT_HEIGHT = 0.9;
   function matWindow(w, h) {
     var a = w / h;
-    return a >= 1.2 ? 1.6 : (a > 0.85 ? 1 : 0.75);    // 16:10, square or 3:4
+    return a >= 1.2 ? 16 / 9 : (a > 0.85 ? 1 : 0.75);  // 16:9, square or 3:4
   }
   function artLayout(box) {
     var img = box.getElementsByTagName("img")[0];
