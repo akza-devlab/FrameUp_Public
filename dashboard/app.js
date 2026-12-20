@@ -475,6 +475,25 @@
   function artClass(f) {
     return MATS[f.art_mat] ? "on mat mat-" + f.art_mat : "on";
   }
+  // Sizes a picture to the screen: on a mat, the mat is MAT_EDGE of the screen's height on the
+  // tighter side, so a wide and a tall picture both get an even border and small pictures grow.
+  var MAT_EDGE = 0.075;
+  function artLayout(box) {
+    var img = box.getElementsByTagName("img")[0];
+    var w = img.naturalWidth, h = img.naturalHeight;
+    if (!w || !h) { return; }
+    var W = window.innerWidth, H = window.innerHeight;
+    var m = /(^| )mat( |$)/.test($("art").className) ? Math.round(H * MAT_EDGE) : 0;
+    var k = Math.min((W - 2 * m) / w, (H - 2 * m) / h);
+    var bw = Math.round(w * k), bh = Math.round(h * k);
+    box.style.width = bw + "px"; box.style.height = bh + "px";
+    box.style.left = Math.round((W - bw) / 2) + "px"; box.style.top = Math.round((H - bh) / 2) + "px";
+  }
+  function layoutAll() { artLayout($("art-a")); artLayout($("art-b")); }
+  window.addEventListener("resize", layoutAll);
+  function setArtClass(c) {
+    if ($("art").className !== c) { $("art").className = c; layoutAll(); }
+  }
   function showArt(f) {
     var on = artWanted(f);
     if (on && f.art.id !== artId && f.art.id !== artLoading) {
@@ -484,12 +503,14 @@
         .then(function (blob) {
           if (artLoading !== id) { return; }
           var back = artFront === "art-a" ? "art-b" : "art-a";
-          var url = URL.createObjectURL(blob), img = $(back), old = artUrl;
+          var url = URL.createObjectURL(blob), box = $(back), img = box.getElementsByTagName("img")[0], old = artUrl;
           img.onload = function () {
-            img.className = "shown";
-            $(artFront).className = "";
+            if (artLoading !== id) { URL.revokeObjectURL(url); return; }   // a newer picture was asked for
+            setArtClass(artWanted(feed) ? artClass(feed) : "");
+            artLayout(box);
+            box.className = "pic shown";
+            $(artFront).className = "pic";
             artFront = back; artId = id; artUrl = url; artLoading = null;
-            $("art").className = artWanted(feed) ? artClass(feed) : "";
             if (old) { setTimeout(function () { URL.revokeObjectURL(old); }, 1500); }
           };
           img.src = url;
@@ -497,7 +518,7 @@
         .catch(function () { if (artLoading === id) { artLoading = null; } });   // tried again with the next feed
     }
     // Until the first picture has arrived the briefing stays, so the screen is never empty.
-    $("art").className = on && artId ? artClass(f) : "";
+    setArtClass(on && artId ? artClass(f) : "");
   }
 
   function notice(title, hint) {
