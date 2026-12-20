@@ -471,21 +471,30 @@
   function artWanted(f) {
     return !preview && f && f.art_display === "app" && f.art && !f.alert && (f.mode === "ambient" || f.mode === "off");
   }
-  var MATS = { white: 1, warm: 1, grey: 1, black: 1 };
+  var MATS = { white: 1, warm: 1, very_warm: 1, grey: 1, black: 1 };
   function artClass(f) {
     return MATS[f.art_mat] ? "on mat mat-" + f.art_mat : "on";
   }
   // Sizes a picture to the screen: on a mat, the mat is MAT_EDGE of the screen's height on the
   // tighter side, so a wide and a tall picture both get an even border and small pictures grow.
-  var MAT_EDGE = 0.075;
+  // On a mat the window cut into it has a standard size, like a real frame's: one for landscape,
+  // one for square and one for portrait pictures, all MAT_HEIGHT of the screen tall. The picture
+  // fills its window (trimmed at the edges where its shape differs), so the frame does not change
+  // size from one picture to the next. Without a mat the whole picture fills the screen.
+  var MAT_HEIGHT = 0.9;
+  function matWindow(w, h) {
+    var a = w / h;
+    return a >= 1.2 ? 1.6 : (a > 0.85 ? 1 : 0.75);    // 16:10, square or 3:4
+  }
   function artLayout(box) {
     var img = box.getElementsByTagName("img")[0];
     var w = img.naturalWidth, h = img.naturalHeight;
     if (!w || !h) { return; }
-    var W = window.innerWidth, H = window.innerHeight;
-    var m = /(^| )mat( |$)/.test($("art").className) ? Math.round(H * MAT_EDGE) : 0;
-    var k = Math.min((W - 2 * m) / w, (H - 2 * m) / h);
-    var bw = Math.round(w * k), bh = Math.round(h * k);
+    var W = window.innerWidth, H = window.innerHeight, bw = W, bh = H;
+    if (/(^| )mat( |$)/.test($("art").className)) {
+      bh = Math.round(H * MAT_HEIGHT);
+      bw = Math.min(Math.round(bh * matWindow(w, h)), Math.round(W - (H - bh)));
+    }
     box.style.width = bw + "px"; box.style.height = bh + "px";
     box.style.left = Math.round((W - bw) / 2) + "px"; box.style.top = Math.round((H - bh) / 2) + "px";
   }

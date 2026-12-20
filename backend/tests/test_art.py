@@ -143,6 +143,8 @@ def test_the_feed_names_the_picture_when_the_app_shows_art(client):
     feed = client.get("/v1/feed", headers=h("tv")).json()
     assert feed["art_display"] == "samsung" and feed["art"] is None
     assert client.get("/v1/schedule", headers=h("controller")).json()["art_display"] == "samsung"
+    s["art"]["mat"] = "very_warm"
+    assert client.put("/v1/settings", headers=h("admin"), json=s).status_code == 200
     s["art"]["mat"] = "black"
     client.put("/v1/settings", headers=h("admin"), json=s)
     assert client.get("/v1/feed", headers=h("tv")).json()["art_mat"] == "black"

@@ -543,7 +543,8 @@ async function art() {
       <label class="check"><input type="radio" name="r-in" value="samsung" ${a.show_in === "samsung" ? "checked" : ""}> In Samsung's Art Mode</label>
       <p class="muted small" style="margin:2px 0 0 28px">The TV switches to its own Art Mode and your pictures are sent there. Not yet tried on a real TV.</p>
       <label for="r-mat" style="margin-top:14px">Mat round the picture (in the FrameUp app)</label>
-      <select id="r-mat">${[["white", "White"], ["warm", "Warm white"], ["grey", "Grey"], ["black", "Black"], ["none", "None: the picture fills the screen"]]
+      <p class="muted small" style="margin:0 0 6px">The window in the mat has one size for landscape, one for square and one for portrait pictures; each picture fills it, trimmed a little at the edges if its shape differs.</p>
+      <select id="r-mat">${[["white", "White"], ["warm", "Warm white"], ["very_warm", "Very warm white"], ["grey", "Grey"], ["black", "Black"], ["none", "None: the picture fills the screen"]]
         .map(([v, t]) => `<option value="${v}" ${(a.mat || "white") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
     <div class="card"><h2>Rotation</h2>
       <label class="check"><input type="checkbox" id="r-on" ${a.enabled ? "checked" : ""}> Change the picture on the Frame automatically</label>
