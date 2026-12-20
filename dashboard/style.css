@@ -137,22 +137,19 @@ body.tv { cursor: none; }   /* only on the TV; a browser keeps its pointer */
 #art .pic.shown { opacity: 1; }
 #art .pic img { display: block; width: 100%; height: 100%; object-fit: contain; }
 #art.mat .pic img { object-fit: cover; }
-/* On a mat: a thin bevel at the cut edge, and the mat casting a broad soft shadow onto the
-   picture (about 1 to 3 cm on a 65" screen), deepest at the top left, as if the picture sat
-   behind the card. */
-#art.mat .pic { box-shadow: 0 0 0 0.12vw #fbfaf6, 0 0 0 calc(0.12vw + 1px) rgba(0, 0, 0, 0.10); }
-#art.mat .pic:after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%;
-  box-shadow: inset 1vw 1.3vw 2.6vw -0.2vw rgba(0, 0, 0, 0.72), inset 0 0 1.8vw rgba(0, 0, 0, 0.38), inset 0 0 0.2vw rgba(0, 0, 0, 0.45); }
+/* On a mat the picture floats above the card, as in Samsung's Art Mode: no bevel, a crisp edge,
+   and a broad soft shadow falling mostly downward onto the mat (about 1 to 3 cm on a 65" screen).
+   The TV's bezel shades the mat faintly along its inner edge. */
+#art.mat { box-shadow: inset 0 0.5vw 2.5vw rgba(0, 0, 0, 0.16), inset 0 0 0.6vw rgba(0, 0, 0, 0.10); }
+#art.mat .pic { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 0.35vw 0.7vw rgba(0, 0, 0, 0.32),
+  0 1.1vw 2.2vw rgba(0, 0, 0, 0.32), 0 2vw 4vw rgba(0, 0, 0, 0.24); }
 #art.mat-white { background: #f2efe8; }
 #art.mat-warm { background: #ece3d1; }
-#art.mat-warm .pic { box-shadow: 0 0 0 0.12vw #f7f0e3, 0 0 0 calc(0.12vw + 1px) rgba(0, 0, 0, 0.10); }
 #art.mat-very_warm { background: #e4d3b2; }
-#art.mat-very_warm .pic { box-shadow: 0 0 0 0.12vw #f2e6cd, 0 0 0 calc(0.12vw + 1px) rgba(0, 0, 0, 0.12); }
 #art.mat-grey { background: #8d8b86; }
-#art.mat-grey .pic { box-shadow: 0 0 0 0.12vw #c9c6bf, 0 0 0 calc(0.12vw + 1px) rgba(0, 0, 0, 0.12); }
 #art.mat-black { background: #161616; }
-#art.mat-black .pic { box-shadow: 0 0 0 0.12vw #2e2e2e, 0 0 0 calc(0.12vw + 1px) rgba(0, 0, 0, 0.5); }
-#art.mat-black .pic:after { box-shadow: inset 1vw 1.3vw 2.6vw -0.2vw rgba(0, 0, 0, 0.9), inset 0 0 1.8vw rgba(0, 0, 0, 0.6), inset 0 0 0.2vw rgba(0, 0, 0, 0.6); }
+#art.mat-black .pic { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 0.25vw 0.5vw rgba(0, 0, 0, 0.5),
+  0 0.9vw 1.8vw rgba(0, 0, 0, 0.5), 0 1.6vw 3.4vw rgba(0, 0, 0, 0.4); }
 #alert { display: none; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--bg); padding: 0 260px; flex-direction: column; justify-content: center; }
 #alert.on { display: flex; }
 #alert .label { color: var(--accent); margin-bottom: 48px; }

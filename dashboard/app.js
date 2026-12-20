@@ -478,27 +478,26 @@
   // Sizes a picture to the screen: on a mat, the mat is MAT_EDGE of the screen's height on the
   // tighter side, so a wide and a tall picture both get an even border and small pictures grow.
   // On a mat the window cut into it has a standard size, like a real frame's: one for landscape,
-  // one for square and one for portrait pictures, all MAT_HEIGHT of the screen tall. The landscape
-  // window has the screen's own 16:9 shape, so the mat is the same 5% on every side and pictures
-  // made for the Frame (3840 x 2160) are not trimmed at all. The picture
-  // fills its window (trimmed at the edges where its shape differs), so the frame does not change
-  // size from one picture to the next. Without a mat the whole picture fills the screen.
-  var MAT_HEIGHT = 0.9;
-  function matWindow(w, h) {
-    var a = w / h;
-    return a >= 1.2 ? 16 / 9 : (a > 0.85 ? 1 : 0.75);  // 16:9, square or 3:4
-  }
+  // one for square and one for portrait pictures. Measured from Samsung's own Art Mode on the
+  // Frame: the mat is about the same width on all four sides (MAT_EDGE of the screen height), a
+  // little deeper at the bottom (MAT_LIFT), so the landscape window is slightly wider than 16:9
+  // and a 16:9 picture loses a sliver at top and bottom. The picture fills its window, so the
+  // frame does not change size from one picture to the next. Without a mat the whole picture
+  // fills the screen.
+  var MAT_EDGE = 0.06, MAT_LIFT = 0.004;
   function artLayout(box) {
     var img = box.getElementsByTagName("img")[0];
     var w = img.naturalWidth, h = img.naturalHeight;
     if (!w || !h) { return; }
-    var W = window.innerWidth, H = window.innerHeight, bw = W, bh = H;
+    var W = window.innerWidth, H = window.innerHeight, bw = W, bh = H, top = 0;
     if (/(^| )mat( |$)/.test($("art").className)) {
-      bh = Math.round(H * MAT_HEIGHT);
-      bw = Math.min(Math.round(bh * matWindow(w, h)), Math.round(W - (H - bh)));
+      var m = H * MAT_EDGE, a = w / h;
+      bh = Math.round(H - 2 * m);
+      bw = a >= 1.2 ? Math.round(W - 2 * m) : Math.round(bh * (a > 0.85 ? 1 : 0.75));   // landscape, square or 3:4
+      top = Math.round((H - bh) / 2 - H * MAT_LIFT);
     }
     box.style.width = bw + "px"; box.style.height = bh + "px";
-    box.style.left = Math.round((W - bw) / 2) + "px"; box.style.top = Math.round((H - bh) / 2) + "px";
+    box.style.left = Math.round((W - bw) / 2) + "px"; box.style.top = top + "px";
   }
   function layoutAll() { artLayout($("art-a")); artLayout($("art-b")); }
   window.addEventListener("resize", layoutAll);
